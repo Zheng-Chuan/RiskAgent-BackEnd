@@ -14,6 +14,8 @@ from riskagent_backend.skills.skill_contract import (
     validate_skill,
 )
 from riskagent_backend.skills.skill_store import SkillStore
+from riskagent_backend.skills.skill_embedding import SkillEmbeddingClient
+from riskagent_backend.skills.skill_safety import assert_skill_safe, validate_skill_safety
 from riskagent_backend.skills.skill_proposer import SkillProposer
 from riskagent_backend.skills.skill_injector import SkillInjector
 from riskagent_backend.skills.skill_usage_tracker import SkillUsageTracker
@@ -28,6 +30,7 @@ __all__ = [
     "SKILL_STATUS_VALUES",
     "WRITE_ORIGIN_VALUES",
     "Skill",
+    "SkillEmbeddingClient",
     "SkillStore",
     "SkillProposer",
     "SkillInjector",
@@ -36,7 +39,9 @@ __all__ = [
     "SkillReviser",
     "SkillGovernanceConfig",
     "SkillGovernor",
+    "assert_skill_safe",
     "new_skill_id",
     "normalize_skill",
     "validate_skill",
+    "validate_skill_safety",
 ]

@@ -1,0 +1,20 @@
+{{- if and (not .Values.chroma.enabled) .Values.chroma.persistDir }}
+{{- $localPers := .Values.chroma.localPersistence | default dict -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-chroma-local-data
+  {{- include "riskagent.namespace" . | nindent 2 }}
+  labels:
+    {{- include "riskagent.labels" . | nindent 4 }}
+    component: mcp-server
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ $localPers.size | default "2Gi" }}
+  {{- with $localPers.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+{{- end }}

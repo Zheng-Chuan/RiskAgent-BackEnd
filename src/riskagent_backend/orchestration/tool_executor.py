@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import copy
+import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from riskagent_backend.contracts.agent_messages import (
     AGENT_COMMAND_SCHEMA_VERSION,
@@ -16,6 +19,7 @@ from riskagent_backend.contracts.approval import (
 )
 from riskagent_backend.data_access import alerts_repository
 from riskagent_backend.data_access import positions_repository
+from riskagent_backend.governance.prompt_guard import tag_untrusted_payload
 from riskagent_backend.observability.metrics import inc_counter, observe_ms, set_gauge
 from riskagent_backend.orchestration.observation_tools import (
     observe_chroma_health,
@@ -24,6 +28,7 @@ from riskagent_backend.orchestration.observation_tools import (
     observe_service_metrics,
 )
 from riskagent_backend.orchestration.tool_registry import SideEffectPolicy, ToolMeta, get_tool_meta
+from riskagent_backend.orchestration.watchdog import get_tool_call_watchdog
 from riskagent_backend.services import alert_rules_service
 from riskagent_backend.services.breach_service import build_abs_delta_breaches
 from riskagent_backend.services.exposure_service import compute_exposure
@@ -54,6 +59,50 @@ _ORCHESTRATOR_ALLOWLIST: dict[str, Callable[[dict[str, Any]], ToolResult]] = {}
 
 RBAC_POLICY_VERSION = "rbac_policy.v1"
 _RUN_BUDGET_STATE: dict[str, dict[str, int]] = {}
+
+
+class _IdempotencyCache:
+    """Thread-safe bounded TTL cache for side-effect tool idempotency replays."""
+
+    def __init__(self, *, maxsize: int = 1024, ttl_s: float = 3600.0) -> None:
+        self._maxsize = max(16, int(maxsize))
+        self._ttl_s = max(1.0, float(ttl_s))
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[tuple[str, str], tuple[float, dict[str, Any]]] = OrderedDict()
+
+    def get(self, key: tuple[str, str]) -> dict[str, Any] | None:
+        now = time.monotonic()
+        with self._lock:
+            item = self._entries.get(key)
+            if item is None:
+                return None
+            expires_at, receipt = item
+            if now >= expires_at:
+                self._entries.pop(key, None)
+                return None
+            self._entries.move_to_end(key)
+            return copy.deepcopy(receipt)
+
+    def set(self, key: tuple[str, str], receipt: dict[str, Any]) -> None:
+        expires_at = time.monotonic() + self._ttl_s
+        snapshot = copy.deepcopy(receipt)
+        with self._lock:
+            self._entries[key] = (expires_at, snapshot)
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._maxsize:
+                self._entries.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
+_IDEMPOTENCY_CACHE = _IdempotencyCache()
+
+
+def reset_idempotency_cache() -> None:
+    """Clear side-effect idempotency cache (intended for tests)."""
+    _IDEMPOTENCY_CACHE.clear()
 
 _SEVERITY_RANK = {"INFO": 1, "WARNING": 2, "CRITICAL": 3}
 
@@ -406,7 +455,15 @@ def _is_allowed_by_meta(*, meta: ToolMeta, target_agent: str) -> bool:
 def _classify_failure(*, error: str | None, status: str) -> str | None:
     if status == "completed":
         return None
-    if error in {"approval_required", "approval_reason_required", "approval_rejected", "approval_expired", "rbac_denied", "policy_denied"}:
+    if error in {
+        "approval_required",
+        "approval_reason_required",
+        "approval_rejected",
+        "approval_expired",
+        "rbac_denied",
+        "policy_denied",
+        "watchdog_repeated_tool_call",
+    }:
         return "permission"
     if error in {"invalid_command", "alert required", "alert_id required", "alerts required", "desk required", "trader_id required", "query required"}:
         return "validation"
@@ -574,7 +631,12 @@ def _build_receipt(
     approval_state = _resolve_approval_state(meta=meta, params=params, ok=ok, error=error) if meta is not None else "unknown"
     approval_trace = _build_approval_trace(meta=meta, params=params, ok=ok, error=error)
     approval_request = _build_command_approval_request(cmd=cmd, meta=meta)
-    normalized_outputs = dict(outputs) if isinstance(outputs, dict) else None
+    normalized_outputs = (
+        tag_untrusted_payload(outputs, source_type="tool_output")
+        if isinstance(outputs, dict)
+        else None
+    )
+    tagged_evidence = tag_untrusted_payload(dict(evidence), source_type="tool_output")
     return {
         "schema_version": AGENT_RECEIPT_SCHEMA_VERSION,
         "run_id": cmd.get("run_id"),
@@ -587,10 +649,12 @@ def _build_receipt(
         "status": status,
         "ok": bool(ok),
         "latency_ms": float(latency_ms),
-        "evidence": dict(evidence),
+        "evidence": tagged_evidence,
         "artifacts": list(artifacts),
         "error": error,
         "output": normalized_outputs,
+        "trust_level": "untrusted",
+        "source_type": "tool_output",
         "side_effect": side_effect,
         "approval_state": approval_state,
         "approval_trace": approval_trace,
@@ -629,7 +693,15 @@ def _execute_handler_with_timeout(
         pool.shutdown(wait=False, cancel_futures=True)
 
 
-def _should_retry(*, failure_classification: str | None, attempt_index: int, retry_budget: int) -> bool:
+def _should_retry(
+    *,
+    failure_classification: str | None,
+    attempt_index: int,
+    retry_budget: int,
+    side_effect: bool = False,
+) -> bool:
+    if side_effect:
+        return False
     if attempt_index >= retry_budget:
         return False
     return failure_classification in {"runtime", "timeout", "dependency"}
@@ -869,6 +941,57 @@ def execute_agent_command(cmd: dict[str, Any]) -> dict[str, Any]:
             retry_budget=retry_budget,
         )
 
+    raw_idem_key = cmd.get("idempotency_key") or params.get("idempotency_key")
+    idempotency_key = raw_idem_key.strip() if isinstance(raw_idem_key, str) and raw_idem_key.strip() else None
+    idem_cache_key: tuple[str, str] | None = None
+    if meta.capability == "side_effect" and idempotency_key is not None:
+        idem_cache_key = (str(action), idempotency_key)
+        cached_receipt = _IDEMPOTENCY_CACHE.get(idem_cache_key)
+        if cached_receipt is not None:
+            replay_evidence = tag_untrusted_payload(
+                dict(cached_receipt.get("evidence") or {}),
+                source_type="tool_output",
+            )
+            replay_evidence["idempotent_replay"] = True
+            replay_evidence["idempotency_key"] = idempotency_key
+            cached_receipt["run_id"] = cmd.get("run_id")
+            cached_receipt["command_id"] = cmd.get("command_id")
+            cached_receipt["latency_ms"] = 0.0
+            cached_receipt["evidence"] = replay_evidence
+            inc_counter(
+                "rm_agent_command_idempotent_replay_total",
+                labels={"target_agent": str(target), "action": str(action)},
+            )
+            return cached_receipt
+
+    watchdog_ok, watchdog_evidence = get_tool_call_watchdog().check_and_record(
+        run_id=str(cmd.get("run_id") or ""),
+        target_agent=str(target),
+        action=str(action),
+        params=params,
+    )
+    if not watchdog_ok:
+        inc_counter("rm_agent_command_denied_total", labels={"target_agent": str(target), "action": str(action)})
+        return _build_receipt(
+            cmd=cmd,
+            meta=meta,
+            ok=False,
+            latency_ms=0.0,
+            evidence={
+                "action": action,
+                "timeout_ms": timeout_ms,
+                "capability": meta.capability,
+                "policy_version": RBAC_POLICY_VERSION,
+                **watchdog_evidence,
+            },
+            artifacts=[],
+            error="watchdog_repeated_tool_call",
+            outputs=None,
+            status="blocked",
+            retry_budget=retry_budget,
+            failure_classification="permission",
+        )
+
     allowed_budget, budget_evidence = _reserve_budget(cmd=cmd, meta=meta)
     if not allowed_budget:
         inc_counter("rm_agent_command_denied_total", labels={"target_agent": str(target), "action": str(action)})
@@ -895,12 +1018,14 @@ def execute_agent_command(cmd: dict[str, Any]) -> dict[str, Any]:
             retry_budget=retry_budget,
         )
 
+    is_side_effect = meta.capability == "side_effect"
+    effective_retry_budget = 0 if is_side_effect else retry_budget
     attempts = 0
     retry_records: list[dict[str, Any]] = []
     result: ToolResult | None = None
     working_params = dict(params)
     working_params["_action"] = str(action)
-    while attempts <= retry_budget:
+    while attempts <= effective_retry_budget:
         attempts += 1
         result = _execute_handler_with_timeout(
             handler=handler,
@@ -922,7 +1047,8 @@ def execute_agent_command(cmd: dict[str, Any]) -> dict[str, Any]:
         if result.ok or not _should_retry(
             failure_classification=failure_classification,
             attempt_index=attempts - 1,
-            retry_budget=retry_budget,
+            retry_budget=effective_retry_budget,
+            side_effect=is_side_effect,
         ):
             break
 
@@ -930,15 +1056,17 @@ def execute_agent_command(cmd: dict[str, Any]) -> dict[str, Any]:
     evidence = dict(result.evidence)
     if isinstance(budget_evidence, dict):
         evidence.update(budget_evidence)
+    if idempotency_key is not None:
+        evidence["idempotency_key"] = idempotency_key
     evidence["retry_records"] = retry_records
-    if meta.capability == "side_effect":
+    if is_side_effect:
         inc_counter(
             "rm_side_effect_executed_total",
             labels={"target_agent": str(target), "action": str(action), "ok": str(bool(result.ok)).lower()},
         )
     observe_ms("rm_agent_command", (time.monotonic() - started) * 1000.0, labels={"target_agent": str(target), "action": str(action)})
     inc_counter("rm_agent_command_total", labels={"target_agent": str(target), "action": str(action), "ok": str(bool(result.ok)).lower()})
-    return _build_receipt(
+    receipt = _build_receipt(
         cmd=cmd,
         meta=meta,
         ok=bool(result.ok),
@@ -949,12 +1077,15 @@ def execute_agent_command(cmd: dict[str, Any]) -> dict[str, Any]:
         outputs=dict(result.output) if isinstance(result.output, dict) else None,
         status="completed" if result.ok else "failed",
         retry_count=max(0, attempts - 1),
-        retry_budget=retry_budget,
+        retry_budget=effective_retry_budget,
         failure_classification=_classify_failure(
             error=result.error,
             status="completed" if result.ok else "failed",
         ),
     )
+    if is_side_effect and result.ok and idem_cache_key is not None:
+        _IDEMPOTENCY_CACHE.set(idem_cache_key, receipt)
+    return receipt
 
 
 def new_agent_command(
@@ -967,8 +1098,9 @@ def new_agent_command(
     timeout_ms: int,
     expected_output_schema: str,
     retry_budget: int = 0,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    return {
+    cmd: dict[str, Any] = {
         "schema_version": AGENT_COMMAND_SCHEMA_VERSION,
         "run_id": run_id,
         "command_id": command_id,
@@ -979,3 +1111,6 @@ def new_agent_command(
         "expected_output_schema": expected_output_schema,
         "retry_budget": int(retry_budget),
     }
+    if isinstance(idempotency_key, str) and idempotency_key.strip():
+        cmd["idempotency_key"] = idempotency_key.strip()
+    return cmd

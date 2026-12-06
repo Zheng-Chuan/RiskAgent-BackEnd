@@ -11,13 +11,19 @@
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar
 import logging
 import time
 from typing import Any, Callable, Optional
 
 from riskagent_backend.agents.base import AgentResult, BaseAgent
 from riskagent_backend.contracts.event import EventType, new_event
+from riskagent_backend.governance.prompt_guard import (
+    UNTRUSTED_DATA_SYSTEM_INSTRUCTION,
+    wrap_untrusted_data,
+)
 from riskagent_backend.observability.metrics import inc_counter, observe_ms
+from riskagent_backend.orchestration.watchdog import get_tool_call_watchdog
 from riskagent_backend.proactive_agents.base_models import (
     Belief,
     Desire,
@@ -82,6 +88,10 @@ _PERCEPTION_SOURCES = frozenset({
 })
 
 logger = logging.getLogger(__name__)
+
+_CURRENT_RUN_SCRATCH: ContextVar[dict[str, Any] | None] = ContextVar(
+    "_CURRENT_RUN_SCRATCH", default=None
+)
 
 
 class BaseProactiveAgent:
@@ -327,6 +337,11 @@ class BaseProactiveAgent:
             "error": error,
         }
         self._llm_interactions.append(interaction)
+        scratch = _CURRENT_RUN_SCRATCH.get()
+        if isinstance(scratch, dict):
+            run_interactions = scratch.get("llm_interactions")
+            if isinstance(run_interactions, list):
+                run_interactions.append(interaction)
     
     def get_llm_interactions(self) -> list[dict[str, Any]]:
         """获取 LLM 交互记录."""
@@ -354,6 +369,16 @@ class BaseProactiveAgent:
         Returns:
             压缩后或原始的消息列表
         """
+        if messages:
+            updated = [dict(m) for m in messages]
+            for msg in updated:
+                if msg.get("role") == "system":
+                    content = str(msg.get("content") or "")
+                    if UNTRUSTED_DATA_SYSTEM_INSTRUCTION not in content:
+                        msg["content"] = f"{content}\n\n{UNTRUSTED_DATA_SYSTEM_INSTRUCTION}".strip()
+                    break
+            messages = updated
+
         if not self._context_compressor:
             return messages
 
@@ -658,24 +683,97 @@ class BaseProactiveAgent:
         """
         start_time = time.time()
         inc_counter(f"proactive_agent_{self._name}_runs_total")
-        
+
+        ctx = context if isinstance(context, dict) else {}
+        worker_budget = ctx.get("worker_budget") if isinstance(ctx.get("worker_budget"), dict) else {}
+        wb_steps = worker_budget.get("max_steps")
+        effective_max_steps = max_steps
+        if isinstance(wb_steps, int) and wb_steps > 0:
+            effective_max_steps = (
+                min(int(max_steps), int(wb_steps))
+                if isinstance(max_steps, int) and max_steps > 0
+                else int(wb_steps)
+            )
+        wb_tokens = worker_budget.get("max_tokens")
+        effective_max_tokens = max_tokens
+        if isinstance(wb_tokens, int) and wb_tokens > 0:
+            effective_max_tokens = (
+                min(int(max_tokens), int(wb_tokens))
+                if isinstance(max_tokens, int) and max_tokens > 0
+                else int(wb_tokens)
+            )
+        wb_timeout_s = worker_budget.get("timeout_s")
+        budget_timeout_s = (
+            float(wb_timeout_s)
+            if isinstance(wb_timeout_s, (int, float)) and float(wb_timeout_s) > 0
+            else None
+        )
+
+        run_context = task.get("run_context") if isinstance(task.get("run_context"), dict) else {}
+        run_id = str(
+            ctx.get("run_id")
+            or run_context.get("run_id")
+            or task.get("run_id")
+            or task.get("task_id")
+            or f"react_{id(task)}_{int(start_time * 1000)}"
+        )
+
+        scratch: dict[str, Any] = {
+            "run_id": run_id,
+            "llm_interactions": [],
+            "max_tokens": effective_max_tokens,
+        }
+        scratch_token = _CURRENT_RUN_SCRATCH.set(scratch)
         react_steps: list[ReActStep] = []
-        
-        try:
-            for step_idx in range(max_steps):
+
+        async def _run_react_loop() -> dict[str, Any]:
+            for step_idx in range(effective_max_steps):
                 step_id = f"step_{step_idx + 1}"
-                logger.debug("[%s] ReAct %s/%s", self._name, step_id, max_steps)
-                
+                logger.debug("[%s] ReAct %s/%s", self._name, step_id, effective_max_steps)
+
                 thought = await self._generate_thought(task, react_steps, context)
-                
+
                 reasoning = await self._generate_reasoning(task, react_steps, thought, context)
-                
+
                 evidence = await self._generate_evidence(task, react_steps, thought, reasoning, context)
-                
+
                 action_type, action = await self._decide_action(task, react_steps, thought, context)
-                
+
+                if action_type == "tool_call":
+                    tool_payload = action if isinstance(action, dict) else {}
+                    tool_name = str(tool_payload.get("tool_name") or tool_payload.get("action") or "unknown_tool")
+                    tool_params = (
+                        tool_payload.get("params")
+                        if isinstance(tool_payload.get("params"), dict)
+                        else tool_payload
+                    )
+                    wd_ok, wd_evidence = get_tool_call_watchdog().check_and_record(
+                        run_id=run_id,
+                        target_agent=self._name,
+                        action=tool_name,
+                        params=tool_params,
+                    )
+                    if not wd_ok:
+                        observation = {
+                            "status": "blocked",
+                            "error": "watchdog_repeated_tool_call",
+                            "watchdog": wd_evidence,
+                        }
+                        react_steps.append(
+                            ReActStep(
+                                step_id=step_id,
+                                thought=thought,
+                                reasoning=reasoning,
+                                evidence=evidence,
+                                action_type=action_type,
+                                action=action,
+                                observation=observation,
+                            )
+                        )
+                        break
+
                 observation = await self._execute_action(action_type, action)
-                
+
                 step = ReActStep(
                     step_id=step_id,
                     thought=thought,
@@ -686,40 +784,59 @@ class BaseProactiveAgent:
                     observation=observation,
                 )
                 react_steps.append(step)
-                
+
                 if await self._should_terminate(task, react_steps):
                     logger.debug("[%s] ReAct terminated at %s", self._name, step_id)
                     break
-            
-            final_output = await self._generate_final_answer(task, react_steps)
-            
+
+            return await self._generate_final_answer(task, react_steps)
+
+        try:
+            if budget_timeout_s is not None:
+                final_output = await asyncio.wait_for(_run_react_loop(), timeout=budget_timeout_s)
+            else:
+                final_output = await _run_react_loop()
+
             result = ProactiveAgentResult(
                 ok=True,
                 output=final_output,
                 react_steps=react_steps,
                 bdi_state=self.get_bdi_state(),
-                llm_interactions=self.get_llm_interactions(),
+                llm_interactions=list(scratch["llm_interactions"]),
             )
-            
+
             self._last_task_result = result
             inc_counter(f"proactive_agent_{self._name}_runs_success")
-            
+
             latency_ms = (time.time() - start_time) * 1000
             observe_ms(f"proactive_agent_{self._name}_latency_ms", latency_ms)
-            
+
             return result
-            
+
+        except asyncio.TimeoutError:
+            logger.warning("[%s] ReAct exceeded worker_budget timeout_s=%s", self._name, budget_timeout_s)
+            inc_counter(f"proactive_agent_{self._name}_runs_error")
+            return ProactiveAgentResult(
+                ok=False,
+                output={"error": "worker_budget_timeout", "timeout_s": budget_timeout_s},
+                react_steps=react_steps,
+                bdi_state=self.get_bdi_state(),
+                llm_interactions=list(scratch["llm_interactions"]),
+            )
+
         except Exception as e:
             logger.exception(f"[{self._name}] ReAct execution failed: {e}")
             inc_counter(f"proactive_agent_{self._name}_runs_error")
-            
+
             return ProactiveAgentResult(
                 ok=False,
                 output={"error": str(e)},
                 react_steps=react_steps,
                 bdi_state=self.get_bdi_state(),
-                llm_interactions=self.get_llm_interactions(),
+                llm_interactions=list(scratch["llm_interactions"]),
             )
+        finally:
+            _CURRENT_RUN_SCRATCH.reset(scratch_token)
     
     async def _generate_thought(
         self,
@@ -750,11 +867,18 @@ class BaseProactiveAgent:
                 ],
                 task_context=task,
             )
+            scratch = _CURRENT_RUN_SCRATCH.get()
+            budget_tokens = scratch.get("max_tokens") if isinstance(scratch, dict) else None
+            thought_max_tokens = (
+                min(128, int(budget_tokens))
+                if isinstance(budget_tokens, int) and budget_tokens > 0
+                else 128
+            )
             resp = await client.chat_completions(
                 messages=messages,
                 model=self._model,
                 temperature=0.7,
-                max_tokens=128,
+                max_tokens=thought_max_tokens,
                 use_cache=False,
                 agent_name=self._name,
                 stage="thought",
@@ -819,11 +943,18 @@ class BaseProactiveAgent:
                 ],
                 task_context=task,
             )
+            scratch = _CURRENT_RUN_SCRATCH.get()
+            budget_tokens = scratch.get("max_tokens") if isinstance(scratch, dict) else None
+            reasoning_max_tokens = (
+                min(256, int(budget_tokens))
+                if isinstance(budget_tokens, int) and budget_tokens > 0
+                else 256
+            )
             resp = await client.chat_completions(
                 messages=messages,
                 model=self._model,
                 temperature=0.7,
-                max_tokens=256,
+                max_tokens=reasoning_max_tokens,
                 use_cache=False,
                 agent_name=self._name,
                 stage="reasoning",
@@ -1027,24 +1158,33 @@ class BaseProactiveAgent:
         return result.output
     
     def _format_history(self, history: list[ReActStep]) -> str:
-        """格式化历史步骤."""
+        """格式化历史步骤（含 untrusted observation 安全边界包裹）."""
         if not history:
             return "No previous steps"
-        
+
         lines = []
         for step in history[-3:]:
             thought_str = str(step.thought) if step.thought else ""
             reasoning_str = str(step.reasoning) if step.reasoning else ""
-            lines.append(f"- {step.step_id}: Thought={thought_str[:50]}... Reason={reasoning_str[:50]}... Action={step.action_type}")
-        
+            line = (
+                f"- {step.step_id}: Thought={thought_str[:50]}... "
+                f"Reason={reasoning_str[:50]}... Action={step.action_type}"
+            )
+            if step.observation is not None:
+                obs_wrapped = wrap_untrusted_data(
+                    step.observation, source="tool_output", max_chars=300
+                )
+                line = f"{line}\n  Observation: {obs_wrapped}"
+            lines.append(line)
+
         return "\n".join(lines)
-    
+
     def _format_context(self, context: dict[str, Any] | None) -> str:
-        """格式化上下文."""
+        """格式化上下文（包裹为 untrusted_data 防止外部数据注入）."""
         if not context:
             return "No context"
-        
-        return str(context)[:500]
+
+        return wrap_untrusted_data(context, source="worker_context", max_chars=1500)
 
     # ------------------------------------------------------------------ #
     # 三层 prompt 构建器集成 (可选增强)
@@ -1086,10 +1226,13 @@ class BaseProactiveAgent:
             return [{"role": "system", "content": self._system_prompt}]
 
         builder = self._prompt_builder
+        rules = list(behavior_rules or [])
+        if UNTRUSTED_DATA_SYSTEM_INSTRUCTION not in rules:
+            rules.append(UNTRUSTED_DATA_SYSTEM_INSTRUCTION)
         stable = builder.build_stable_tier(
             agent_role=agent_role or self._system_prompt,
             tools_index=tools_index or [],
-            behavior_rules=behavior_rules or [],
+            behavior_rules=rules,
         )
         context = builder.build_context_tier(
             skills=skills or [],

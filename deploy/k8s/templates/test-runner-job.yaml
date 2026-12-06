@@ -38,9 +38,11 @@ spec:
           envFrom:
             - secretRef:
                 name: {{ .Release.Name }}-secrets
+        {{- if .Values.chroma.enabled }}
         - name: wait-for-chroma
           image: curlimages/curl:8.7.1
           command: ['sh', '-c', 'until curl -sf http://chroma:8000/api/v1/heartbeat >/dev/null 2>&1; do echo waiting for chroma; sleep 2; done']
+        {{- end }}
       containers:
         - name: test-runner
           image: {{ .Values.image.repository }}:{{ .Values.image.tag }}

@@ -540,3 +540,53 @@ def test_cost_model_endpoint_structure() -> None:
 
     assert "by_agent_stage" in result["baseline_5min"]
     assert "orchestrator:thought" in result["baseline_5min"]["by_agent_stage"]
+
+
+def test_cost_circuit_breaker_5min_window_ignores_backdated_records() -> None:
+    """KI-012: 超过 5min (如 400s/600s 前) 的记录不应触发 5min 档熔断, 但仍计入 1h/24h 窗口."""
+    import time
+
+    from riskagent_backend.governance.cost_circuit_breaker import CostCircuitBreaker
+    from riskagent_backend.llm.token_tracker import get_token_tracker
+
+    tracker = get_token_tracker()
+    tracker.reset()
+    now = time.time()
+    # 400s 前和 600s 前的记录（合计 120K tokens，超过 5min 档 50K，但低于 1h 档 500K）
+    tracker.record(
+        model="deepseek/deepseek-chat",
+        prompt_tokens=40000,
+        completion_tokens=20000,
+        total_tokens=60000,
+        timestamp=now - 400,
+    )
+    tracker.record(
+        model="deepseek/deepseek-chat",
+        prompt_tokens=40000,
+        completion_tokens=20000,
+        total_tokens=60000,
+        timestamp=now - 600,
+    )
+
+    summary = tracker.summary()
+    assert summary["windows"]["5min"]["total_tokens"] == 0
+    assert summary["windows"]["1h"]["total_tokens"] == 120000
+    assert summary["windows"]["24h"]["total_tokens"] == 120000
+
+    breaker = CostCircuitBreaker()
+    result = breaker.check()
+    assert result["should_block"] is False
+    assert breaker.is_tripped() is False
+
+    # 若 1h 窗口超过 500K，应触发 1h 档而非 5min 档
+    tracker.record(
+        model="deepseek/deepseek-chat",
+        prompt_tokens=300000,
+        completion_tokens=150000,
+        total_tokens=450000,
+        timestamp=now - 400,
+    )
+    result_1h = breaker.check()
+    assert result_1h["should_block"] is True
+    assert result_1h["level"] == "1h"
+    assert result_1h["reason"] == "token_limit_exceeded_1h"

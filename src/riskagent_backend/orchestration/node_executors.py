@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import time
 from typing import Any, Awaitable, Callable
@@ -15,13 +16,40 @@ from riskagent_backend.contracts.approval import (
     normalize_approval_record,
     normalize_approval_request,
 )
+from riskagent_backend.governance.prompt_guard import tag_untrusted_payload
 from riskagent_backend.orchestration.hitl_policy import hitl_auto_approve_enabled
 from riskagent_backend.orchestration.tool_executor import execute_agent_command, new_agent_command
 from riskagent_backend.orchestration.tool_registry import get_tool_meta
+from riskagent_backend.orchestration.watchdog import hash_tool_params, resolve_step_timeout_seconds
 from riskagent_backend.proactive_agents import ProactiveAgentResult
 from riskagent_backend.utils.ids import new_command_id, new_run_id
 
 DelegateHandler = Callable[..., Awaitable[ProactiveAgentResult]]
+
+
+class WorkerContext(dict):
+    """Scoped context passed to delegated worker agents (only direct parent outputs + budget)."""
+
+    def __init__(
+        self,
+        *,
+        task_graph_node: dict[str, Any],
+        step_id: str,
+        upstream_outputs: dict[str, dict[str, Any]],
+        parent_step_ids: list[str],
+        worker_budget: dict[str, Any],
+        resume_context: dict[str, Any],
+        run_id: str,
+    ) -> None:
+        super().__init__(
+            task_graph_node=task_graph_node,
+            step_id=step_id,
+            upstream_outputs=upstream_outputs,
+            parent_step_ids=parent_step_ids,
+            worker_budget=worker_budget,
+            resume_context=resume_context,
+            run_id=run_id,
+        )
 
 logger = logging.getLogger(__name__)
 
@@ -51,12 +79,18 @@ class NodeExecutor:
         task: dict[str, Any],
         node: dict[str, Any],
         node_outputs: dict[str, dict[str, Any]],
+        direct_parent_ids: set[str] | None = None,
     ) -> dict[str, Any]:
         retry_budget = self._resolve_retry_budget(task=task, node=node)
         retry_records: list[dict[str, Any]] = []
         last_result: dict[str, Any] | None = None
         for attempt in range(retry_budget + 1):
-            result = await self.execute_once(task=task, node=node, node_outputs=node_outputs)
+            result = await self.execute_once(
+                task=task,
+                node=node,
+                node_outputs=node_outputs,
+                direct_parent_ids=direct_parent_ids,
+            )
             result["attempt_count"] = attempt + 1
             last_result = result
             if result["status"] in {"completed", "stopped"}:
@@ -84,17 +118,28 @@ class NodeExecutor:
         task: dict[str, Any],
         node: dict[str, Any],
         node_outputs: dict[str, dict[str, Any]],
+        direct_parent_ids: set[str] | None = None,
     ) -> dict[str, Any]:
         timeout_seconds = self._resolve_timeout_seconds(task=task, node=node)
         started_at_ms = time.time() * 1000
         try:
             if timeout_seconds is not None:
                 result = await asyncio.wait_for(
-                    self.execute_node(task=task, node=node, node_outputs=node_outputs),
+                    self.execute_node(
+                        task=task,
+                        node=node,
+                        node_outputs=node_outputs,
+                        direct_parent_ids=direct_parent_ids,
+                    ),
                     timeout=timeout_seconds,
                 )
             else:
-                result = await self.execute_node(task=task, node=node, node_outputs=node_outputs)
+                result = await self.execute_node(
+                    task=task,
+                    node=node,
+                    node_outputs=node_outputs,
+                    direct_parent_ids=direct_parent_ids,
+                )
             finished_at_ms = time.time() * 1000
             result["started_at_ms"] = started_at_ms
             result["finished_at_ms"] = finished_at_ms
@@ -113,6 +158,7 @@ class NodeExecutor:
         task: dict[str, Any],
         node: dict[str, Any],
         node_outputs: dict[str, dict[str, Any]],
+        direct_parent_ids: set[str] | None = None,
     ) -> dict[str, Any]:
         kind = str(node.get("kind") or "")
         step_id = str(node.get("step_id") or "")
@@ -120,7 +166,13 @@ class NodeExecutor:
         if step_approval_result is not None:
             return step_approval_result
         if kind == "delegate":
-            return await self._execute_delegate_like_node(task=task, node=node, node_outputs=node_outputs, mode="delegate")
+            return await self._execute_delegate_like_node(
+                task=task,
+                node=node,
+                node_outputs=node_outputs,
+                mode="delegate",
+                direct_parent_ids=direct_parent_ids,
+            )
         if kind == "tool_call":
             # 工具执行含同步阻塞操作 (pymysql 查询等), 卸载到线程池避免阻塞事件循环
             return await asyncio.to_thread(self._execute_tool_call_node, task=task, node=node, step_id=step_id)
@@ -128,7 +180,12 @@ class NodeExecutor:
             final_output = self._build_finalize_output(task=task, node=node, node_outputs=node_outputs)
             return {"status": "completed", "output": final_output, "final_output": final_output, "output_ref": "final_output", "evidence": {"task_graph_step_id": step_id, "fields": ["delegate_outputs"]}, "input_sources": list(final_output.get("sources") or [])}
         if kind == "analyze":
-            return await self._execute_analyze_node(task=task, node=node, node_outputs=node_outputs)
+            return await self._execute_analyze_node(
+                task=task,
+                node=node,
+                node_outputs=node_outputs,
+                direct_parent_ids=direct_parent_ids,
+            )
         if kind == "ask_human":
             return self._execute_ask_human_node(node=node, node_outputs=node_outputs)
         if kind == "replan":
@@ -139,6 +196,11 @@ class NodeExecutor:
         return {"status": "failed", "error": f"unknown_step_kind:{kind or 'unknown'}"}
 
     def _resolve_retry_budget(self, *, task: dict[str, Any], node: dict[str, Any]) -> int:
+        if str(node.get("kind") or "") == "tool_call":
+            meta = get_tool_meta(str(node.get("tool_name") or "").strip())
+            if meta is not None and meta.capability == "side_effect":
+                # 副作用工具禁用盲目重试，防止重复写入或绕过幂等保护
+                return 0
         retry_budget = node.get("retry_budget")
         if isinstance(retry_budget, int) and retry_budget >= 0:
             return retry_budget
@@ -148,14 +210,8 @@ class NodeExecutor:
             return default_retry_budget
         return 0
 
-    def _resolve_timeout_seconds(self, *, task: dict[str, Any], node: dict[str, Any]) -> float | None:
-        timeout_ms = node.get("timeout_ms")
-        if not isinstance(timeout_ms, int) or timeout_ms <= 0:
-            policy = task.get("execution_policy") if isinstance(task.get("execution_policy"), dict) else {}
-            timeout_ms = policy.get("default_timeout_ms")
-        if isinstance(timeout_ms, int) and timeout_ms > 0:
-            return timeout_ms / 1000.0
-        return None
+    def _resolve_timeout_seconds(self, *, task: dict[str, Any], node: dict[str, Any]) -> float:
+        return resolve_step_timeout_seconds(task=task, node=node)
 
     def _classify_exception(self, exc: Exception) -> str:
         if isinstance(exc, (ValueError, TypeError)):
@@ -192,22 +248,90 @@ class NodeExecutor:
         if not run_id:
             run_id = task.get("task_id") if isinstance(task.get("task_id"), str) and task.get("task_id") else new_run_id("task_graph")
         timeout_ms = node.get("timeout_ms") if isinstance(node.get("timeout_ms"), int) and node.get("timeout_ms") > 0 else meta.default_timeout_ms
-        retry_budget = node.get("retry_budget") if isinstance(node.get("retry_budget"), int) and node.get("retry_budget") >= 0 else 0
+        retry_budget = 0 if meta.capability == "side_effect" else (
+            node.get("retry_budget") if isinstance(node.get("retry_budget"), int) and node.get("retry_budget") >= 0 else 0
+        )
+        idempotency_key: str | None = None
+        if meta.capability == "side_effect":
+            explicit_key = node.get("idempotency_key") or params.get("idempotency_key")
+            if isinstance(explicit_key, str) and explicit_key.strip():
+                idempotency_key = explicit_key.strip()
+            else:
+                raw_seed = f"{run_id}:{step_id}:{tool_name}:{hash_tool_params(params)}"
+                idempotency_key = f"idem_{hashlib.blake2b(raw_seed.encode('utf-8'), digest_size=12).hexdigest()}"
+            params.setdefault("idempotency_key", idempotency_key)
         expected_output_schema = str(node.get("expected_output_schema")) if isinstance(node.get("expected_output_schema"), str) and node.get("expected_output_schema") else "tool_result.v1"
-        command = new_agent_command(run_id=str(run_id), command_id=command_id, target_agent=target_agent, action=tool_name, params=params, timeout_ms=int(timeout_ms), expected_output_schema=expected_output_schema, retry_budget=int(retry_budget))
+        command = new_agent_command(
+            run_id=str(run_id),
+            command_id=command_id,
+            target_agent=target_agent,
+            action=tool_name,
+            params=params,
+            timeout_ms=int(timeout_ms),
+            expected_output_schema=expected_output_schema,
+            retry_budget=int(retry_budget),
+            idempotency_key=idempotency_key,
+        )
         receipt = execute_agent_command(command)
         ok_receipt, receipt_errors = validate_agent_receipt(receipt)
         if not ok_receipt:
             return {"status": "failed", "error": "invalid_tool_receipt", "failure_classification": "runtime", "command_id": command_id, "tool_name": tool_name, "receipt": {"schema_version": receipt.get("schema_version"), "run_id": receipt.get("run_id"), "command_id": receipt.get("command_id"), "tool_name": tool_name, "status": "failed", "ok": False, "latency_ms": float(receipt.get("latency_ms") or 0.0), "error": "invalid_tool_receipt", "inputs": params, "outputs": None, "output": None, "evidence": {"receipt_errors": receipt_errors}, "artifacts": [], "target_agent": target_agent, "side_effect": bool(meta.capability == "side_effect"), "approval_state": "unknown", "approval_trace": {"required": bool(meta.capability == "side_effect"), "current_state": "unknown", "history": []}, "failure_classification": "runtime", "retry_count": 0, "retry_budget": int(retry_budget), "timeout_ms": int(timeout_ms)}}
         receipt_command_id = str(receipt.get("command_id")) if isinstance(receipt.get("command_id"), str) and receipt.get("command_id") else command_id
-        output_payload = {"tool_name": tool_name, "command_id": receipt_command_id, "summary": f"tool {tool_name} completed cmd:{receipt_command_id}", "receipt_command_ids": [receipt_command_id], "result": receipt.get("outputs"), "approval_state": receipt.get("approval_state"), "approval_trace": receipt.get("approval_trace")}
+        output_payload = tag_untrusted_payload(
+            {"tool_name": tool_name, "command_id": receipt_command_id, "summary": f"tool {tool_name} completed cmd:{receipt_command_id}", "receipt_command_ids": [receipt_command_id], "result": receipt.get("outputs"), "approval_state": receipt.get("approval_state"), "approval_trace": receipt.get("approval_trace")},
+            source_type="tool_output",
+        )
         error = receipt.get("error")
         status = "completed" if receipt.get("ok") is True else ("blocked" if receipt.get("status") == "blocked" else "failed")
         failure_classification = None if status == "completed" else self._classify_receipt_error(receipt)
         approval_record = self._build_command_approval_record(step_id=step_id, receipt=receipt)
-        return {"status": status, "output": output_payload, "output_ref": command_id, "evidence": {"task_graph_step_id": step_id, "receipt_command_ids": [receipt_command_id], "tool_name": tool_name, "approval_state": receipt.get("approval_state")}, "error": error, "failure_classification": failure_classification, "command_id": receipt_command_id, "tool_name": tool_name, "receipt": receipt, "approval_record": approval_record, "receipt_command_ids": [receipt_command_id]}
+        node_evidence = tag_untrusted_payload(
+            {"task_graph_step_id": step_id, "receipt_command_ids": [receipt_command_id], "tool_name": tool_name, "approval_state": receipt.get("approval_state")},
+            source_type="tool_output",
+        )
+        return {"status": status, "output": output_payload, "output_ref": command_id, "evidence": node_evidence, "error": error, "failure_classification": failure_classification, "command_id": receipt_command_id, "tool_name": tool_name, "receipt": receipt, "approval_record": approval_record, "receipt_command_ids": [receipt_command_id]}
 
-    async def _execute_delegate_like_node(self, *, task: dict[str, Any], node: dict[str, Any], node_outputs: dict[str, dict[str, Any]], mode: str) -> dict[str, Any]:
+    @staticmethod
+    def _extract_direct_parent_ids(node: dict[str, Any], direct_parent_ids: set[str] | None = None) -> set[str]:
+        if direct_parent_ids is not None:
+            return {str(pid) for pid in direct_parent_ids if isinstance(pid, str) and pid.strip()}
+        parents: set[str] = set()
+        parent_id = node.get("parent_id")
+        if isinstance(parent_id, str) and parent_id.strip():
+            parents.add(parent_id.strip())
+        for key in ("depends_on", "input_sources"):
+            raw = node.get(key)
+            if isinstance(raw, list):
+                parents.update(str(item).strip() for item in raw if isinstance(item, str) and item.strip())
+        return parents
+
+    def _resolve_worker_budget(self, *, task: dict[str, Any], node: dict[str, Any]) -> dict[str, Any]:
+        task_wb = task.get("worker_budget") if isinstance(task.get("worker_budget"), dict) else {}
+        node_wb = node.get("worker_budget") if isinstance(node.get("worker_budget"), dict) else {}
+        policy = task.get("execution_policy") if isinstance(task.get("execution_policy"), dict) else {}
+
+        raw_steps = node_wb.get("max_steps") or node.get("max_steps") or task_wb.get("max_steps") or policy.get("max_worker_steps") or 5
+        raw_tokens = node_wb.get("max_tokens") or node.get("max_tokens") or task_wb.get("max_tokens") or policy.get("max_worker_tokens") or 512
+        raw_timeout = node_wb.get("timeout_s") or task_wb.get("timeout_s")
+        if isinstance(raw_timeout, (int, float)) and float(raw_timeout) > 0:
+            timeout_s = float(raw_timeout)
+        else:
+            timeout_s = self._resolve_timeout_seconds(task=task, node=node)
+        return {
+            "max_steps": max(1, int(raw_steps)) if isinstance(raw_steps, int) and raw_steps > 0 else 5,
+            "max_tokens": max(1, int(raw_tokens)) if isinstance(raw_tokens, int) and raw_tokens > 0 else 512,
+            "timeout_s": timeout_s,
+        }
+
+    async def _execute_delegate_like_node(
+        self,
+        *,
+        task: dict[str, Any],
+        node: dict[str, Any],
+        node_outputs: dict[str, dict[str, Any]],
+        mode: str,
+        direct_parent_ids: set[str] | None = None,
+    ) -> dict[str, Any]:
         step_id = str(node.get("step_id") or "")
         raw_target_agent = str(node.get("target_agent") or "").strip()
         target_agent = self.resolve_delegate_target(raw_target_agent)
@@ -215,17 +339,47 @@ class NodeExecutor:
             logger.warning("Delegate node %s targets unknown agent '%s' (raw: '%s'), degrading to finalize. Available agents: %s", step_id, target_agent, raw_target_agent, list(self._delegate_handlers.keys()))
             return {"status": "completed", "output": {"summary": f"Delegate to '{target_agent}' degraded: agent not found", "degraded": True, "original_target": raw_target_agent or target_agent}}
         handler = self._delegate_handlers[target_agent]
-        result = await handler(task=task, context={"task_graph_node": node, "step_id": step_id, "upstream_outputs": dict(node_outputs), "resume_context": (dict(task.get("resume_context", {})) if isinstance(task.get("resume_context"), dict) else {})})
+        parent_ids = self._extract_direct_parent_ids(node, direct_parent_ids)
+        scoped_outputs = {
+            dep_id: dict(node_outputs[dep_id])
+            for dep_id in sorted(parent_ids)
+            if dep_id in node_outputs and isinstance(node_outputs[dep_id], dict)
+        }
+        run_context = task.get("run_context") if isinstance(task.get("run_context"), dict) else {}
+        run_id = str(task.get("run_id") or run_context.get("run_id") or task.get("task_id") or "")
+        worker_context = WorkerContext(
+            task_graph_node=node,
+            step_id=step_id,
+            upstream_outputs=scoped_outputs,
+            parent_step_ids=sorted(parent_ids),
+            worker_budget=self._resolve_worker_budget(task=task, node=node),
+            resume_context=(dict(task.get("resume_context", {})) if isinstance(task.get("resume_context"), dict) else {}),
+            run_id=run_id,
+        )
+        result = await handler(task=task, context=worker_context)
         result.meta = dict(result.meta or {})
         result.meta["agent_name"] = target_agent
-        return {"status": "completed" if result.ok else "failed", "output": result.output if isinstance(result.output, dict) else {}, "delegate_result": result, "output_ref": target_agent, "evidence": {"task_graph_step_id": step_id, f"{mode}_agent": target_agent, "requested_delegate_agent": raw_target_agent}, "error": None if result.ok else f"{mode}_failed:{target_agent}"}
+        return {"status": "completed" if result.ok else "failed", "output": result.output if isinstance(result.output, dict) else {}, "delegate_result": result, "output_ref": target_agent, "evidence": {"task_graph_step_id": step_id, f"{mode}_agent": target_agent, "requested_delegate_agent": raw_target_agent, "parent_step_ids": sorted(parent_ids)}, "error": None if result.ok else f"{mode}_failed:{target_agent}"}
 
-    async def _execute_analyze_node(self, *, task: dict[str, Any], node: dict[str, Any], node_outputs: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    async def _execute_analyze_node(
+        self,
+        *,
+        task: dict[str, Any],
+        node: dict[str, Any],
+        node_outputs: dict[str, dict[str, Any]],
+        direct_parent_ids: set[str] | None = None,
+    ) -> dict[str, Any]:
         target_agent = str(node.get("target_agent") or "").strip()
         if target_agent:
             handler = self._delegate_handlers.get(self.resolve_delegate_target(target_agent))
             if handler is not None:
-                return await self._execute_delegate_like_node(task=task, node=node, node_outputs=node_outputs, mode="analyze")
+                return await self._execute_delegate_like_node(
+                    task=task,
+                    node=node,
+                    node_outputs=node_outputs,
+                    mode="analyze",
+                    direct_parent_ids=direct_parent_ids,
+                )
         instruction = str(node.get("instruction") or node.get("reason") or "\u6267\u884c\u5206\u6790").strip()
         upstream_summaries: list[str] = []
         for step_id, payload in node_outputs.items():
@@ -283,7 +437,7 @@ class NodeExecutor:
         if isinstance(classification, str) and classification:
             return classification
         error = str(receipt.get("error") or "")
-        if error in {"approval_required", "approval_reason_required", "rbac_denied", "policy_denied"}:
+        if error in {"approval_required", "approval_reason_required", "rbac_denied", "policy_denied", "watchdog_repeated_tool_call"}:
             return "permission"
         if error in {"approval_rejected", "approval_expired"}:
             return "permission"

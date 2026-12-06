@@ -147,16 +147,24 @@ def get_llm_embedding_model() -> str:
     return value or "BAAI/bge-m3"
 
 
-def get_llm_embedding_base_url() -> str:
-    """获取 embedding 专用 Base URL;未设置时回退到主 LLM_BASE_URL.
+DEFAULT_LLM_EMBEDDING_BASE_URL = "https://api.siliconflow.cn/v1"
 
-    DeepSeek 官方 API 不提供 embeddings 端点, 故 embedding 需独立指向
-    支持 embedding 的供应商 (如硅基流动); 未配置时回退主 Base URL.
+
+def get_llm_embedding_base_url() -> str:
+    """获取 embedding 专用 Base URL.
+
+    DeepSeek 官方 API 不提供 embeddings 端点, 故当 LLM_EMBEDDING_BASE_URL 未设置且
+    LLM_BASE_URL 未配置或指向 deepseek.com 时默认回退硅基流动 (https://api.siliconflow.cn/v1);
+    若 LLM_BASE_URL 指向自定义 OpenAI 兼容代理, 则保留该代理地址作为回退.
     """
-    value = (get_settings().llm_embedding_base_url or "").strip().rstrip("/")
+    settings_obj = get_settings()
+    value = (getattr(settings_obj, "llm_embedding_base_url", "") or "").strip().rstrip("/")
     if value:
         return value
-    return get_llm_base_url()
+    base_url = (getattr(settings_obj, "llm_base_url", "") or "").strip().rstrip("/")
+    if not base_url or "deepseek.com" in base_url.lower():
+        return DEFAULT_LLM_EMBEDDING_BASE_URL
+    return base_url
 
 
 def get_llm_embedding_api_key() -> str:

@@ -22,6 +22,7 @@ from typing import Any, Awaitable, Callable
 from riskagent_backend.contracts.task_graph import normalize_task_graph
 from riskagent_backend.orchestration.node_executors import NodeExecutor
 from riskagent_backend.orchestration.tool_executor import execute_agent_command  # noqa: F401
+from riskagent_backend.orchestration.watchdog import resolve_max_graph_steps
 from riskagent_backend.proactive_agents import ProactiveAgentResult
 
 DelegateHandler = Callable[..., Awaitable[ProactiveAgentResult]]
@@ -49,10 +50,12 @@ class TaskGraphExecutor:
         delegate_handlers: dict[str, DelegateHandler],
         on_node_started: NodeLifecycleHandler | None = None,
         on_node_completed: NodeLifecycleHandler | None = None,
+        max_graph_steps: int | None = None,
     ) -> None:
         self._delegate_handlers = dict(delegate_handlers)
         self._on_node_started = on_node_started
         self._on_node_completed = on_node_completed
+        self._max_graph_steps = max_graph_steps if isinstance(max_graph_steps, int) and max_graph_steps > 0 else None
         self._node_executor = NodeExecutor(delegate_handlers=self._delegate_handlers)
 
     @staticmethod
@@ -116,6 +119,8 @@ class TaskGraphExecutor:
         status = "completed"
         failed_step_id: str | None = None
         blocked_step_id: str | None = None
+        max_graph_steps = self._max_graph_steps or resolve_max_graph_steps(task=task)
+        executed_graph_steps = 0
 
         for node in nodes:
             step_id = str(node["step_id"])
@@ -171,6 +176,17 @@ class TaskGraphExecutor:
                 errors.append("task_graph_stalled")
                 break
 
+            if executable_nodes and (executed_graph_steps + len(executable_nodes) > max_graph_steps):
+                status = "failed"
+                first_remaining = str(executable_nodes[0].get("step_id") or "") or None
+                failed_step_id = failed_step_id or first_remaining
+                for node in remaining.values():
+                    node["status"] = "failed"
+                errors.append("watchdog_max_steps_exceeded")
+                break
+
+            executed_graph_steps += len(executable_nodes)
+
             if self._on_node_started is not None:
                 for node in executable_nodes:
                     await self._on_node_started(
@@ -185,6 +201,7 @@ class TaskGraphExecutor:
                         task=task,
                         node=node,
                         node_outputs=node_outputs,
+                        direct_parent_ids=dependency_map.get(str(node.get("step_id") or ""), set()),
                     )
                     for node in executable_nodes
                 )

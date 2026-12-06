@@ -26,6 +26,7 @@ from riskagent_backend.skills.skill_contract import (
     new_skill_id,
     validate_skill,
 )
+from riskagent_backend.skills.skill_safety import assert_skill_safe
 from riskagent_backend.utils.background_tasks import spawn_background_task
 
 logger = logging.getLogger(__name__)
@@ -171,9 +172,11 @@ class SkillStore:
     async def create(self, skill: dict[str, Any]) -> dict[str, Any]:
         """创建 Skill.
 
-        流程: 验证 -> 生成 skill_id -> 存储 -> 索引 -> 异步落盘 -> 返回.
+        流程: 验证 -> 反投毒安全校验 -> 生成 skill_id -> 存储 -> 索引 -> 异步落盘 -> 返回.
         """
         validated = validate_skill(skill)
+        receipts = skill.get("source_receipts") if isinstance(skill.get("source_receipts"), list) else None
+        assert_skill_safe(validated, receipts=receipts)
         skill_id = validated["skill_id"]
         self._store[skill_id] = validated
         await self._index_skill(validated)
@@ -208,6 +211,8 @@ class SkillStore:
         if not str(merged.get("summary") or "").strip():
             merged["summary"] = str(merged.get("name") or "unnamed_skill")
         validated = validate_skill(merged)
+        receipts = patch.get("source_receipts") if isinstance(patch.get("source_receipts"), list) else None
+        assert_skill_safe(validated, receipts=receipts)
         self._store[skill_id] = validated
         await self._reindex(validated)
         # 异步落盘到 MySQL (fire-and-forget, 保持强引用防 GC)

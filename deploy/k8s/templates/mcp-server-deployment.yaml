@@ -53,6 +53,7 @@ spec:
           envFrom:
             - secretRef:
                 name: {{ .Release.Name }}-secrets
+        {{- if .Values.chroma.enabled }}
         # 3. 等待 Chroma 就绪（替代 depends_on: chroma: condition: service_healthy）
         - name: wait-for-chroma
           image: "{{ .Values.global.imageRegistry }}curlimages/curl:8.7.1"
@@ -60,6 +61,7 @@ spec:
             - sh
             - -c
             - 'until curl -sf http://chroma:8000/api/v1/heartbeat >/dev/null 2>&1; do echo waiting for chroma; sleep 2; done'
+        {{- end }}
       containers:
         - name: mcp-server
           image: "{{ .Values.global.imageRegistry }}{{ .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -72,6 +74,11 @@ spec:
                 name: {{ .Release.Name }}-app-config
             - secretRef:
                 name: {{ .Release.Name }}-secrets
+          {{- if and (not .Values.chroma.enabled) .Values.chroma.persistDir }}
+          volumeMounts:
+            - name: chroma-local-data
+              mountPath: {{ .Values.chroma.persistDir | quote }}
+          {{- end }}
           # 启动探针：给服务器足够的初始化时间（最多 5 分钟）
           startupProbe:
             httpGet:
@@ -99,6 +106,12 @@ spec:
             limits:
               cpu: 1500m
               memory: 1.5Gi
+      {{- if and (not .Values.chroma.enabled) .Values.chroma.persistDir }}
+      volumes:
+        - name: chroma-local-data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-chroma-local-data
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service

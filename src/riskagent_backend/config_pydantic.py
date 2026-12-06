@@ -70,7 +70,10 @@ class Settings(BaseSettings):
     )
     llm_embedding_base_url: str = Field(
         default="",
-        description="embedding 专用 Base URL;为空时回退 LLM_BASE_URL。DeepSeek 官方无 embeddings 端点,需独立指向支持 embedding 的供应商",
+        description=(
+            "embedding 专用 Base URL; 为空且 LLM_BASE_URL 未设置或指向 deepseek.com 时默认回退 "
+            "https://api.siliconflow.cn/v1, 若配置了自定义 OpenAI 兼容代理则回退 LLM_BASE_URL"
+        ),
     )
     llm_embedding_api_key: str = Field(
         default="",

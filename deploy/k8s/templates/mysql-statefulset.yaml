@@ -22,6 +22,8 @@ data:
 {{ .Files.Get "sql/03_audit_events.sql" | indent 4 }}
   04_memory_store.sql: |-
 {{ .Files.Get "sql/04_memory_store.sql" | indent 4 }}
+  05_add_skill_summary_column.sql: |-
+{{ .Files.Get "sql/05_add_skill_summary_column.sql" | indent 4 }}
 ---
 # MySQL StatefulSet
 apiVersion: apps/v1

@@ -18,6 +18,7 @@ services:
       - ./db/migrations/003_create_alerts_table.sql:/docker-entrypoint-initdb.d/003_create_alerts_table.sql
       - ./db/migrations/004_create_audit_events_table.sql:/docker-entrypoint-initdb.d/004_create_audit_events_table.sql
       - ./db/migrations/005_create_memory_store_table.sql:/docker-entrypoint-initdb.d/005_create_memory_store_table.sql
+      - ./db/migrations/006_add_skill_summary_column.sql:/docker-entrypoint-initdb.d/006_add_skill_summary_column.sql
     command: >
       --default-authentication-plugin=mysql_native_password
       --character-set-server=utf8mb4
@@ -88,12 +89,22 @@ services:
       MYSQL_USER: ${MYSQL_USER:-admin}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-34ktfzUrRLI7L5xyrP19_A}
       # Redis 配置 (统一内存, 带密码)
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-9s-R5At6itSHSWex6L8how}
       REDIS_URL: redis://:${REDIS_PASSWORD:-9s-R5At6itSHSWex6L8how}@redis:6379/0
       # Chroma 配置
       CHROMA_HOST: chroma
       CHROMA_PORT: 8000
+      CHROMA_SKILLS_COLLECTION: ${CHROMA_SKILLS_COLLECTION:-riskagent-skills}
       MEMORY_TTL_S: 86400
       MEMORY_MAX_LEN: 2000
+      # Skill 语义检索配置 (RFC-005)
+      SKILL_QUERY_REWRITE_ENABLED: ${SKILL_QUERY_REWRITE_ENABLED:-true}
+      SKILL_QUERY_REWRITE_TIMEOUT: ${SKILL_QUERY_REWRITE_TIMEOUT:-3.0}
+      SKILL_QUERY_REWRITE_CACHE_SIZE: ${SKILL_QUERY_REWRITE_CACHE_SIZE:-256}
+      SKILL_HYBRID_VECTOR_WEIGHT: ${SKILL_HYBRID_VECTOR_WEIGHT:-0.7}
       # 统一语义记忆配置
       SEMANTIC_MEMORY_ENABLED: ${SEMANTIC_MEMORY_ENABLED:-true}
       # LLM 配置 (Chat: DeepSeek 官方 API; Embedding: 硅基流动 SiliconFlow)
@@ -105,6 +116,11 @@ services:
       LLM_EMBEDDING_BASE_URL: ${LLM_EMBEDDING_BASE_URL:-https://api.siliconflow.cn/v1}
       # 独立 embedding key; 为空时代码内回退 LLM_API_KEY
       LLM_EMBEDDING_API_KEY: ${LLM_EMBEDDING_API_KEY}
+      # LLM 成本单价配置 (USD / 1K tokens; 留空使用内置定价表)
+      LLM_COST_PROMPT_PER_1K: ${LLM_COST_PROMPT_PER_1K:-}
+      LLM_COST_COMPLETION_PER_1K: ${LLM_COST_COMPLETION_PER_1K:-}
+      # HITL 审批配置
+      HITL_AUTO_APPROVE: ${HITL_AUTO_APPROVE:-false}
       # 应用配置
       APP_ENV: production
       LOG_LEVEL: INFO
@@ -230,7 +246,7 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-A5aIGZZdwSkRQeCxhkciBA}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-}
       GF_INSTALL_PLUGINS: grafana-clock-panel,grafana-simple-json-datasource
     volumes:
       - grafana_data:/var/lib/grafana

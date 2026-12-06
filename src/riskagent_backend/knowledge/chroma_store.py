@@ -1,16 +1,18 @@
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import time
 import warnings
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from riskagent_backend import config
 from riskagent_backend.observability.metrics import inc_counter, observe_ms
 
-_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+|[\u4e00-\u9fff]")
 
 
 def _tokenize(text: str) -> list[str]:
@@ -25,7 +27,8 @@ def embed_text_dense(text: str, *, dims: int = 256) -> list[float]:
     if not tokens:
         return vec
     for tok in tokens:
-        idx = hash(tok) % dims
+        digest = hashlib.blake2b(tok.encode("utf-8"), digest_size=8).digest()
+        idx = int.from_bytes(digest, "big") % int(dims)
         vec[idx] += 1.0
     norm = math.sqrt(sum(v * v for v in vec))
     if norm <= 0.0:
@@ -47,11 +50,16 @@ class ChromaVectorStore:
         *,
         collection: str | None = None,
         dims: int = 256,
+        persist_dir: str | None = None,
     ) -> None:
         self._dims = int(dims)
         self._collection_name = (collection or config.get_chroma_collection()).strip() or config.get_chroma_collection()
+        self._persist_dir = (persist_dir or "").strip() or None
+        self._client_instance: Any = None
 
     def _client(self):
+        if self._client_instance is not None:
+            return self._client_instance
         with warnings.catch_warnings():
             warnings.filterwarnings(
                 "ignore",
@@ -60,10 +68,13 @@ class ChromaVectorStore:
             )
             import chromadb
 
-        persist_dir = config.get_chroma_persist_dir()
+        persist_dir = self._persist_dir or config.get_chroma_persist_dir()
         if persist_dir:
-            return chromadb.PersistentClient(path=persist_dir)
-        return chromadb.HttpClient(host=config.get_chroma_host(), port=config.get_chroma_port())
+            Path(persist_dir).mkdir(parents=True, exist_ok=True)
+            self._client_instance = chromadb.PersistentClient(path=persist_dir)
+        else:
+            self._client_instance = chromadb.HttpClient(host=config.get_chroma_host(), port=config.get_chroma_port())
+        return self._client_instance
 
     def _collection(self):
         client = self._client()
@@ -192,6 +203,14 @@ class ChromaVectorStore:
         k = max(1, int(top_k))
         started = time.monotonic()
         col = self._skills_collection()
+        try:
+            doc_count = col.count()
+            if isinstance(doc_count, int):
+                if doc_count <= 0:
+                    return []
+                k = min(k, doc_count)
+        except Exception:  # noqa: BLE001 - mock 或不提供 count() 时继续查询
+            pass
         out = col.query(
             query_embeddings=[query_embedding],
             n_results=k,

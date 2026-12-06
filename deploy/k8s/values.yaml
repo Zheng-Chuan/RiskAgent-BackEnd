@@ -16,6 +16,7 @@ image:
 # MySQL 配置 (密码为本地开发默认值, 生产环境必须通过 values 覆盖;
 # secrets 模板用 required 强校验, 缺失直接部署失败)
 mysql:
+  enabled: true
   host: mysql
   port: "3306"
   database: riskagent
@@ -34,6 +35,7 @@ mysql:
 
 # Redis 配置
 redis:
+  enabled: true
   host: redis
   port: "6379"
   db: "0"
@@ -51,10 +53,16 @@ redis:
 
 # ChromaDB 配置
 chroma:
+  enabled: true
   host: chroma
   # 指向外部 Chroma（非本 chart 部署）时必须显式设置 chroma.port；
   # CHROMA_PORT 模板回退默认为 8000（集群内 Service 端口）
   port: "8000"
+  persistDir: ""
+  localPersistence:
+    enabled: false
+    size: "2Gi"
+    storageClassName: ""
   collection: riskagent-alerts
   memoryCollection: riskagent-memory
   skillsCollection: riskagent-skills
@@ -138,6 +146,9 @@ llm:
   embeddingBaseUrl: https://api.siliconflow.cn/v1
   embeddingApiKey: ""
 
+  costPromptPer1k: ""
+  costCompletionPer1k: ""
+
 # Skill 语义检索配置 (RFC-005)
 skill:
   queryRewriteEnabled: "true"
@@ -166,7 +177,7 @@ grafana:
   enabled: true
   image: grafana/grafana:10.2.0
   adminUser: admin
-  adminPassword: A5aIGZZdwSkRQeCxhkciBA
+  adminPassword: ""
   resources:
     requests:
       cpu: "50m"

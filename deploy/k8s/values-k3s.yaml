@@ -1,0 +1,75 @@
+# k3s 单节点/轻量集群部署配置 (16C30G, namespace: risk-agent, registry: ghcr.io)
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+  # 如 ghcr.io 仓库为私有，可通过 --set-json 或 Secret 创建后启用:
+  # - name: ghcr-pull-secret
+
+image:
+  repository: ghcr.io/zheng-chuan/riskagent-backend
+  tag: latest
+  pullPolicy: IfNotPresent
+
+mcp:
+  replicas: "1"
+  resources:
+    requests:
+      cpu: "250m"
+      memory: "512Mi"
+    limits:
+      cpu: "1500m"
+      memory: "1536Mi"
+
+mysql:
+  enabled: true
+  resources:
+    requests:
+      cpu: "250m"
+      memory: "512Mi"
+    limits:
+      cpu: "1500m"
+      memory: "2Gi"
+  persistence:
+    size: "10Gi"
+
+redis:
+  enabled: true
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+  persistence:
+    size: "2Gi"
+
+# 关闭独立 Chroma StatefulSet，使用 mcp-server 本地持久化 PVC (/app/data/chroma)
+chroma:
+  enabled: false
+  persistDir: "/app/data/chroma"
+  skillsCollection: riskagent-skills
+  localPersistence:
+    enabled: true
+    size: "2Gi"
+
+prometheus:
+  enabled: false
+
+grafana:
+  enabled: false
+
+ingress:
+  enabled: false
+
+llm:
+  baseUrl: https://api.deepseek.com
+  model: deepseek-v4-flash
+  embeddingModel: BAAI/bge-m3
+  embeddingBaseUrl: https://api.siliconflow.cn/v1
+
+skill:
+  queryRewriteEnabled: "true"
+  queryRewriteTimeout: "3.0"
+  queryRewriteCacheSize: "256"
+  hybridVectorWeight: "0.7"

@@ -26,6 +26,12 @@ class CostCircuitBreaker:
     线程安全：所有状态变更通过内部锁保护。
     """
 
+    WINDOW_SECONDS: dict[str, int] = {
+        "5min": 300,
+        "1h": 3600,
+        "24h": 86400,
+    }
+
     BUDGETS: dict[str, dict[str, float]] = {
         "5min": {"token_limit": 50000, "cost_limit": 0.01},
         "1h": {"token_limit": 500000, "cost_limit": 0.10},
@@ -47,11 +53,13 @@ class CostCircuitBreaker:
         from riskagent_backend.llm.token_tracker import get_token_tracker
 
         try:
-            summary = get_token_tracker().summary()
+            tracker = get_token_tracker()
+            summary = tracker.summary()
         except Exception:  # pragma: no cover - tracker 不可用时放行
             logger.debug("TokenTracker unavailable in cost breaker", exc_info=True)
             return {"should_block": False, "reason": "", "level": ""}
 
+        windows = summary.get("windows") if isinstance(summary.get("windows"), dict) else {}
         now = time.time()
 
         with self._lock:
@@ -68,15 +76,26 @@ class CostCircuitBreaker:
                         # 冷却结束，重置该级别
                         self._tripped[level] = False
 
+                win_stats = windows.get(level) if isinstance(windows.get(level), dict) else None
+                if win_stats is not None:
+                    level_tokens = int(win_stats.get("total_tokens", 0))
+                    level_cost = float(win_stats.get("cost_estimate", 0.0))
+                elif level == "24h" and "daily_total_tokens" in summary:
+                    level_tokens = int(summary.get("daily_total_tokens", 0))
+                    level_cost = float(summary.get("cost_estimate", 0.0))
+                else:
+                    level_tokens = int(summary.get("total_tokens", 0))
+                    level_cost = float(summary.get("cost_estimate", 0.0))
+
                 # 检查 token 限制
-                if summary.get("total_tokens", 0) > limits["token_limit"]:
+                if level_tokens > limits["token_limit"]:
                     self._tripped[level] = True
                     self._tripped_at[level] = now
                     logger.warning(
                         "cost_circuit_breaker tripped level=%s reason=token_limit_exceeded "
                         "tokens=%d limit=%d",
                         level,
-                        summary.get("total_tokens", 0),
+                        level_tokens,
                         limits["token_limit"],
                     )
                     return {
@@ -86,14 +105,14 @@ class CostCircuitBreaker:
                     }
 
                 # 检查成本限制
-                if summary.get("cost_estimate", 0.0) > limits["cost_limit"]:
+                if level_cost > limits["cost_limit"]:
                     self._tripped[level] = True
                     self._tripped_at[level] = now
                     logger.warning(
                         "cost_circuit_breaker tripped level=%s reason=cost_limit_exceeded "
                         "cost=%.6f limit=%.2f",
                         level,
-                        summary.get("cost_estimate", 0.0),
+                        level_cost,
                         limits["cost_limit"],
                     )
                     return {

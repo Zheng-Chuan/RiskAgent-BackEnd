@@ -1,3 +1,4 @@
+{{- if .Values.chroma.enabled }}
 {{- $chroma := .Values.chroma | default dict -}}
 {{- $chromaRes := $chroma.resources -}}
 {{- $chromaPers := $chroma.persistence | default dict -}}
@@ -88,3 +89,4 @@ spec:
   selector:
     app.kubernetes.io/name: chroma
     app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}

@@ -11,6 +11,8 @@ import logging
 import time
 from typing import Any, Optional
 
+from riskagent_backend import config
+from riskagent_backend.knowledge.chroma_store import ChromaVectorStore
 from riskagent_backend.proactive_agents import (
     ModeratorAgent,
     ProactiveAgentResult,
@@ -68,6 +70,7 @@ from riskagent_backend.orchestration.workflow_events import (
 )
 from riskagent_backend.scheduling.cron_manager import CronTask
 from riskagent_backend.skills import (
+    SkillEmbeddingClient,
     SkillStore,
     SkillUsageTracker,
 )
@@ -98,13 +101,32 @@ class ProactiveBackEndWorkflow:
         self._moderator = ModeratorAgent(message_bus=self._message_bus)
         self._proactive_budget = get_proactive_budget_manager()
         self._run_trace_store = get_run_trace_store()
-        self._skill_store = SkillStore()
+        persist_dir = self._resolve_skills_chroma_persist_dir()
+        self._skill_store = SkillStore(
+            llm_client=SkillEmbeddingClient(),
+            chroma_store=ChromaVectorStore(persist_dir=persist_dir),
+        )
         self._skill_usage_tracker = SkillUsageTracker(self._skill_store)
         # 注入 SkillStore 到 skill_view 工具, 供 Orchestrator 在 ReAct 循环中按需调用
         set_skill_store(self._skill_store)
         self._session_segmenter = SessionSegmenter()
 
         self._agents_started = False
+
+    @staticmethod
+    def _resolve_skills_chroma_persist_dir() -> str | None:
+        persist_dir = config.get_chroma_persist_dir()
+        if persist_dir:
+            return persist_dir
+        chroma_host = config.get_chroma_host().strip().lower()
+        if chroma_host in {"", "localhost", "127.0.0.1"}:
+            return "data/chroma_skills"
+        return None
+
+    @property
+    def skill_store(self) -> SkillStore:
+        """返回主动工作流使用的 SkillStore 实例."""
+        return self._skill_store
     
     async def start_agents(self) -> None:
         """启动所有 Agent 的后台监控."""

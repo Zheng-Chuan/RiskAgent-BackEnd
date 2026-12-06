@@ -127,6 +127,7 @@ class TokenTracker:
         tier_breakdown: dict[str, int] | None = None,
         agent_name: str = "",
         stage: str = "",
+        timestamp: float | None = None,
     ) -> None:
         """记录一次 LLM 调用的 token 用量.
 
@@ -192,8 +193,9 @@ class TokenTracker:
 
             # 4) 滑动窗口
             now = time.time()
+            record_ts = float(timestamp) if timestamp is not None else now
             record = TokenUsageRecord(
-                timestamp=now,
+                timestamp=record_ts,
                 model=model_str,
                 prompt_tokens=p_tokens,
                 completion_tokens=c_tokens,
@@ -235,14 +237,64 @@ class TokenTracker:
             self._cleanup_locked(time.time())
             return int(sum(r.total_tokens for r in self._daily_records))
 
+    def window_summary(self, window_s: int) -> dict[str, Any]:
+        """返回指定滑动窗口（秒）内的用量与估算成本摘要."""
+        w_s = max(1, int(window_s))
+        now = time.time()
+        with self._lock:
+            self._cleanup_locked(now)
+            seen_ids = {id(r) for r in self._daily_records}
+            all_records = list(self._daily_records) + [
+                r for r in self._records if id(r) not in seen_ids
+            ]
+        cutoff = now - w_s
+        win_records = [r for r in all_records if r.timestamp >= cutoff]
+        prompt_tokens = sum(r.prompt_tokens for r in win_records)
+        completion_tokens = sum(r.completion_tokens for r in win_records)
+        total_tokens = sum(r.total_tokens for r in win_records)
+        cost_estimate = self._estimate_cost(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+        )
+        return {
+            "window_s": w_s,
+            "calls": len(win_records),
+            "total_tokens": total_tokens,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "cost_estimate": cost_estimate,
+        }
+
     def summary(self) -> dict[str, Any]:
         """返回完整的统计摘要."""
+        now = time.time()
         with self._lock:
-            self._cleanup_locked(time.time())
+            self._cleanup_locked(now)
             records = list(self._records)
             daily_records = list(self._daily_records)
             hourly_alert = self._hourly_alert_triggered
             daily_alert = self._daily_alert_triggered
+
+        seen_ids = {id(r) for r in daily_records}
+        all_records = list(daily_records) + [r for r in records if id(r) not in seen_ids]
+        windows: dict[str, dict[str, Any]] = {}
+        for label, w_s in (("5min", 300), ("1h", 3600), ("24h", 86400)):
+            cutoff = now - w_s
+            win_recs = [r for r in all_records if r.timestamp >= cutoff]
+            win_prompt = sum(r.prompt_tokens for r in win_recs)
+            win_completion = sum(r.completion_tokens for r in win_recs)
+            win_total = sum(r.total_tokens for r in win_recs)
+            windows[label] = {
+                "window_s": w_s,
+                "calls": len(win_recs),
+                "total_tokens": win_total,
+                "prompt_tokens": win_prompt,
+                "completion_tokens": win_completion,
+                "cost_estimate": self._estimate_cost(
+                    prompt_tokens=win_prompt,
+                    completion_tokens=win_completion,
+                ),
+            }
 
         total_tokens = sum(r.total_tokens for r in records)
         prompt_tokens = sum(r.prompt_tokens for r in records)
@@ -326,6 +378,7 @@ class TokenTracker:
             "hourly_alert_triggered": bool(hourly_alert),
             "daily_alert_triggered": bool(daily_alert),
             "daily_total_tokens": daily_total,
+            "windows": windows,
         }
 
     def reset(self) -> None:

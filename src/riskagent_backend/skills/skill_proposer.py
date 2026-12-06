@@ -20,6 +20,7 @@ from riskagent_backend.prompts.agent_prompts.utility_prompts import (
     SKILL_SUMMARY_PROMPT_TEMPLATE,
     SKILL_SUMMARY_SYSTEM_PROMPT,
 )
+from riskagent_backend.skills.skill_safety import validate_skill_safety
 from riskagent_backend.skills.skill_store import SkillStore
 
 logger = logging.getLogger(__name__)
@@ -83,6 +84,22 @@ class SkillProposer:
             critic_final=critic_final,
             orchestrator_output=orchestrator_output,
         )
+
+        # 2.5 反投毒安全校验 (prompt injection / bypass / secrets / destructive / failed receipts)
+        is_safe, safety_reasons = validate_skill_safety(skill_data, receipts=receipts)
+        if not is_safe:
+            logger.warning(
+                "Skill proposal rejected by anti-poisoning gate run_id=%s reasons=%s",
+                run_id,
+                safety_reasons,
+            )
+            return {
+                "action": "rejected",
+                "skill_id": None,
+                "similarity_score": 0.0,
+                "reason": f"skill_safety_rejected:{','.join(safety_reasons)}",
+                "safety_reasons": safety_reasons,
+            }
 
         # 3. 语义去重
         try:

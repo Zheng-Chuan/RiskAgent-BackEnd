@@ -9,6 +9,10 @@ sqlalchemy>=2.0.23
 
 # HTTP 客户端
 httpx>=0.28.1
+aiohttp>=3.9.0
+
+# Web / ASGI
+starlette>=0.37.0
 
 # 向量数据库
 chromadb>=0.5.23,<0.6
