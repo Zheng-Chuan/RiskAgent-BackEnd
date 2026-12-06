@@ -189,3 +189,5 @@
 - [ARCHITECTURE.md 第 6 章: Skill 自创闭环生命周期](../ARCHITECTURE.md)
 - [PRD.md](../PRD.md)
 - [STRATEGY.md](../STRATEGY.md)
+
+> **现状注记 2026-12-06**：原文为验收及 2026-09-03 复核时点口径；当前实况见 [KNOWN_ISSUES.md](../KNOWN_ISSUES.md#ki-002) 与 [ARCHITECTURE.md §6.3](../ARCHITECTURE.md#section-6-3)（KI-002 已于 commit `b0bc49e` 修复：`ProactiveBackEndWorkflow` 已向 `SkillStore` 注入 `SkillEmbeddingClient` 与持久化 `ChromaVectorStore`，远程 embedding 不可用时平滑降级为 `blake2b` 本地稠密向量；k3s 生产实测已验证 `chroma_enabled=True persist_dir_exists=True`，且在硅基流动 HTTP 402 时已验证平滑降级）。

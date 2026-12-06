@@ -9,7 +9,7 @@
 - **登记范围**：仅收录经源码/配置逐条核实、可复现证据的缺陷。
 - **修复策略**：本批缺陷的代码修复由项目维护者后续自行处理；本文件仅负责如实登记，不代改代码逻辑。
 - **发现轮次**：KI-001~012 共 12 条于 **2026-09-03 第三轮文档诚实性审计**中核实登记；KI-013 于 **2026-09-04 影响面评审**新增。
-- **状态口径**：本批次已修复 KI-002~010、KI-012、KI-013（2026-12-06）；KI-001 与 KI-011 仍为**未修复**。
+- **状态口径**：本批次已于 **2026-12-06** 修复 `KI-002`~`KI-010`、`KI-012`、`KI-013`（主修复 commit `b0bc49e`，配套 CI/部署修正 commit `1ef8291`、`15e9ccf`、`d801f79`、`1f75955`）；`KI-001` 与 `KI-011` 仍为**未修复**。
 
 ---
 
@@ -18,18 +18,18 @@
 | ID | 严重度 | 标题 | 状态 |
 |----|--------|------|------|
 | [KI-001](#ki-001) | High | 调度链路未挂载（CronManager 生产入口缺失） | 未修复 |
-| [KI-002](#ki-002) | High | Skill Chroma 向量通道未注入（语义检索恒走词袋） | 已修复（2026-12-06） |
-| [KI-003](#ki-003) | High | 补救动作绕过治理（无五道关卡/无 receipt/工具缺失） | 已修复（2026-12-06，governed_advisory 经 tool_executor 出具 receipt；容器重启类工具仍未新增） |
-| [KI-004](#ki-004) | Medium | remediation Skill 沉淀仅内存（重启丢失） | 已修复（2026-12-06） |
-| [KI-005](#ki-005) | Medium | embedding base_url 代码默认值与部署配置不一致 | 已修复（2026-12-06） |
-| [KI-006](#ki-006) | Medium | docker-compose 未透传 12 个已声明变量 | 已修复（2026-12-06） |
-| [KI-007](#ki-007) | Medium | K8s configmap 缺成本单价变量 | 已修复（2026-12-06） |
-| [KI-008](#ki-008) | Medium | requirements.txt 缺显式依赖（aiohttp / starlette） | 已修复（2026-12-06） |
-| [KI-009](#ki-009) | Low | 迁移脚本 006 无执行通道 | 已修复（2026-12-06） |
-| [KI-010](#ki-010) | Low | tool_executor.py Optional 未导入（惰性注解掩盖） | 已修复（2026-12-06） |
+| [KI-002](#ki-002) | High | Skill Chroma 向量通道未注入（语义检索恒走词袋） | 已修复（commit `b0bc49e`，2026-12-06） |
+| [KI-003](#ki-003) | High | 补救动作绕过治理（无五道关卡/无 receipt/工具缺失） | 已修复（commit `b0bc49e`，2026-12-06；`governed_advisory` 经 `tool_executor` 出具 receipt，容器重启类外部工具仍未新增） |
+| [KI-004](#ki-004) | Medium | remediation Skill 沉淀仅内存（重启丢失） | 已修复（commit `b0bc49e`，2026-12-06） |
+| [KI-005](#ki-005) | Medium | embedding base_url 代码默认值与部署配置不一致 | 已修复（commit `b0bc49e`，2026-12-06） |
+| [KI-006](#ki-006) | Medium | docker-compose 未透传 12 个已声明变量 | 已修复（commit `b0bc49e`，2026-12-06） |
+| [KI-007](#ki-007) | Medium | K8s configmap 缺成本单价变量 | 已修复（commit `b0bc49e`，2026-12-06） |
+| [KI-008](#ki-008) | Medium | requirements.txt 缺显式依赖（aiohttp / starlette） | 已修复（commit `b0bc49e`，2026-12-06；配套 CI 过滤与环境于 `1ef8291`/`15e9ccf`/`d801f79` 收口） |
+| [KI-009](#ki-009) | Low | 迁移脚本 006 无执行通道 | 已修复（commit `b0bc49e`，2026-12-06） |
+| [KI-010](#ki-010) | Low | tool_executor.py Optional 未导入（惰性注解掩盖） | 已修复（commit `b0bc49e`，2026-12-06） |
 | [KI-011](#ki-011) | Low | 评测证据文件未入库（实测数字不可复核） | 未修复 |
-| [KI-012](#ki-012) | Medium | 成本熔断 5min 档位与数据窗口错配 | 已修复（2026-12-06） |
-| [KI-013](#ki-013) | Medium | Grafana 管理员明文默认口令未强制覆盖（可原样进生产） | 已修复（2026-12-06） |
+| [KI-012](#ki-012) | Medium | 成本熔断 5min 档位与数据窗口错配 | 已修复（commit `b0bc49e`，2026-12-06） |
+| [KI-013](#ki-013) | Medium | Grafana 管理员明文默认口令未强制覆盖（可原样进生产） | 已修复（commit `b0bc49e`，2026-12-06） |
 
 ---
 
@@ -71,7 +71,7 @@ grep -niE "cron|scheduler|CronManager" src/riskagent_backend/server.py
 ## KI-002 · Skill Chroma 向量通道未注入（语义检索恒走词袋）
 
 - **严重度**：High
-- **状态**：已修复（2026-12-06：已创建 `SkillEmbeddingClient` 并在 `ProactiveBackEndWorkflow` 注入 `ChromaVectorStore(persist_dir=...)` 与 `embed_text_dense` blake2b 确定性降级）
+- **状态**：已修复（commit `b0bc49e`，2026-12-06：已创建 `SkillEmbeddingClient` 并在 `ProactiveBackEndWorkflow` 注入 `ChromaVectorStore(persist_dir=...)` 与 `embed_text_dense` `blake2b` 确定性降级；k3s 实测验证 `chroma_enabled=True persist_dir_exists=True`）
 - **发现轮次**：2026-09-03 第三轮审计
 
 ### 现象与证据
@@ -104,7 +104,7 @@ grep -n "_chroma_enabled" src/riskagent_backend/skills/skill_store.py
 ## KI-003 · 补救动作绕过治理（无五道关卡 / 无 receipt / 工具缺失）
 
 - **严重度**：High
-- **状态**：已修复（2026-12-06：`_execute_low_risk_action()` 已路由至 `tool_executor.execute_agent_command()`，产出 `action_mode="governed_advisory"` 真实 receipt 与真实 `success`；注：容器重启类外部工具未新增，保持只读治理建议模式）
+- **状态**：已修复（commit `b0bc49e`，2026-12-06：`_execute_low_risk_action()` 已路由至 `tool_executor.execute_agent_command()`，产出 `action_mode="governed_advisory"` 真实 receipt 与真实 `success`；注：容器重启/缓存清理类外部工具未新增，保持只读治理建议模式）
 - **发现轮次**：2026-09-03 第三轮审计
 
 ### 现象与证据
@@ -142,7 +142,7 @@ grep -rn "_remediation_manager" src/
 ## KI-004 · remediation Skill 沉淀仅内存（重启丢失）
 
 - **严重度**：Medium
-- **状态**：已修复（2026-12-06：`_try_create_skill()` 已接入反投毒安全门禁并支持可选 `SkillStore` / `PersistenceBackend` 落盘）
+- **状态**：已修复（commit `b0bc49e`，2026-12-06：`_try_create_skill()` 已接入 `skill_safety` 反投毒安全门禁并支持可选 `SkillStore` / `PersistenceBackend` 落盘）
 - **发现轮次**：2026-09-03 第三轮审计
 
 ### 现象与证据
@@ -170,7 +170,7 @@ remediation 声称的"处置经验沉淀为可复用 Skill"能力**不具备持�
 ## KI-005 · embedding base_url 代码默认值与部署配置不一致
 
 - **严重度**：Medium
-- **状态**：已修复（2026-12-06：`get_llm_embedding_base_url()` 在未设置 `LLM_EMBEDDING_BASE_URL` 且主地址为 `deepseek.com` 或空时默认回退 `https://api.siliconflow.cn/v1`，保留自定义 OpenAI 兼容代理）
+- **状态**：已修复（commit `b0bc49e`，2026-12-06：`get_llm_embedding_base_url()` 在未设置 `LLM_EMBEDDING_BASE_URL` 且主地址为 `deepseek.com` 或空时默认回退 `https://api.siliconflow.cn/v1`，保留自定义 OpenAI 兼容代理）
 - **发现轮次**：2026-09-03 第三轮审计
 
 ### 现象与证据
@@ -200,7 +200,7 @@ grep -rn "EMBEDDING_BASE_URL\|embeddingBaseUrl" docker-compose.yml deploy/k8s/
 ## KI-006 · docker-compose 未透传 12 个已声明变量
 
 - **严重度**：Medium
-- **状态**：已修复（2026-12-06：已将 12 个环境变量透传到 `docker-compose.yml` `mcp-server.environment`）
+- **状态**：已修复（commit `b0bc49e`，2026-12-06：已将 12 个环境变量透传到 `docker-compose.yml` `mcp-server.environment`）
 - **发现轮次**：2026-09-03 第三轮审计
 
 ### 现象与证据
@@ -248,7 +248,7 @@ sed -n '/^  mcp-server:/,/^  test-runner:/p' docker-compose.yml | grep -cE "^[[:
 ## KI-007 · K8s configmap 缺成本单价变量
 
 - **严重度**：Medium
-- **状态**：已修复（2026-12-06：已在 `values.yaml` 与 `configmap.yaml` 中补齐 `LLM_COST_PROMPT_PER_1K` 与 `LLM_COST_COMPLETION_PER_1K`）
+- **状态**：已修复（commit `b0bc49e`，2026-12-06：已在 `values.yaml` 与 `configmap.yaml` 中补齐 `LLM_COST_PROMPT_PER_1K` 与 `LLM_COST_COMPLETION_PER_1K`）
 - **发现轮次**：2026-09-03 第三轮审计
 
 ### 现象与证据
@@ -276,7 +276,7 @@ grep -n "LLM_COST_PROMPT_PER_1K\|LLM_COST_COMPLETION_PER_1K" src/riskagent_backe
 ## KI-008 · requirements.txt 缺显式依赖（aiohttp / starlette）
 
 - **严重度**：Medium
-- **状态**：已修复（2026-12-06：已在 `requirements.txt` 显式声明 `aiohttp>=3.9.0` 与 `starlette>=0.37.0`）
+- **状态**：已修复（commit `b0bc49e`，2026-12-06：已在 `requirements.txt` 显式声明 `aiohttp>=3.9.0` 与 `starlette>=0.37.0`；配套 `pytest.ini` Starlette `httpx2` 告警过滤见 commit `15e9ccf`）
 - **发现轮次**：2026-09-03 第三轮审计
 
 ### 现象与证据
@@ -303,7 +303,7 @@ grep -niE "aiohttp|starlette" requirements.txt
 ## KI-009 · 迁移脚本 006 无执行通道
 
 - **严重度**：Low
-- **状态**：已修复（2026-12-06：已在 `docker-compose.yml` 挂载 `006_add_skill_summary_column.sql` 并同步至 `deploy/k8s/sql/05_add_skill_summary_column.sql` 与 `mysql-statefulset.yaml`）
+- **状态**：已修复（commit `b0bc49e`，2026-12-06：已在 `docker-compose.yml` 挂载 `006_add_skill_summary_column.sql` 并同步至 `deploy/k8s/sql/05_add_skill_summary_column.sql` 与 `mysql-statefulset.yaml`）
 - **发现轮次**：2026-09-03 第三轮审计
 
 ### 现象与证据
@@ -334,7 +334,7 @@ grep -rn "006_add_skill_summary" docker-compose.yml deploy/
 ## KI-010 · tool_executor.py Optional 未导入（惰性注解掩盖）
 
 - **严重度**：Low
-- **状态**：已修复（2026-12-06：已在 `tool_executor.py` 导入 `Optional`）
+- **状态**：已修复（commit `b0bc49e`，2026-12-06：已在 `tool_executor.py` 导入 `Optional`）
 - **发现轮次**：2026-09-03 第三轮审计
 
 ### 现象与证据
@@ -401,7 +401,7 @@ grep -rn "48.40%\|83.33%" docs/ CHANGELOG.md README.md
 ## KI-012 · 成本熔断 5min 档位与数据窗口错配
 
 - **严重度**：Medium
-- **状态**：已修复（2026-12-06：`TokenTracker.summary()` 分别统计 `5min` / `1h` / `24h` 窗口，`CostCircuitBreaker` 按各档位对应窗口检查预算）
+- **状态**：已修复（commit `b0bc49e`，2026-12-06：`TokenTracker.summary()` 分别统计 `5min` / `1h` / `24h` 窗口，`CostCircuitBreaker` 按各档位对应窗口检查预算）
 - **发现轮次**：2026-09-03 第三轮审计
 
 ### 现象与证据
@@ -432,7 +432,7 @@ grep -n "total_tokens\|def summary" src/riskagent_backend/llm/token_tracker.py
 ## KI-013 · Grafana 管理员明文默认口令未强制覆盖（可原样进生产）
 
 - **严重度**：Medium
-- **状态**：已修复（2026-12-06：`values.yaml` 与 `docker-compose.yml` 已移除明文默认口令，`secrets.yaml` 仅在 `grafana.enabled` 时校验且拒绝空值及原弱口令）
+- **状态**：已修复（commit `b0bc49e`，2026-12-06：`values.yaml` 与 `docker-compose.yml` 已移除明文默认口令，`secrets.yaml` 仅在 `grafana.enabled` 时校验且拒绝空值及原弱口令）
 - **发现轮次**：2026-09-04 影响面评审
 
 ### 现象与证据

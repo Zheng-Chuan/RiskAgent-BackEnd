@@ -148,3 +148,5 @@ Phase 10 的 5 分钟主动监控全链路验证已于 2026-08-03 完成. 验证
 - Phase 10: [phase-10-active-monitoring.md](./phase-10-active-monitoring.md)（已完成 — 全链路验证通过 2026-08-03）
 - RFC-003: [../decisions/RFC-003-active-monitoring.md](../decisions/RFC-003-active-monitoring.md)（已完成）
 - RFC-006: [../decisions/RFC-006-bdi-belief-dedup-intention-idempotency.md](../decisions/RFC-006-bdi-belief-dedup-intention-idempotency.md)（Accepted, Implemented — Phase 12 已完成 2026-08-07）
+
+> **现状注记 2026-12-06**：原文为 Phase 14 验收时点口径；KI-012（`5min` 熔断档位与 1h 数据窗口错配）已于 commit `b0bc49e` 修复，现 `TokenTracker.summary()` 分别统计 `5min` / `1h` / `24h` 窗口，见 [KNOWN_ISSUES.md](../KNOWN_ISSUES.md#ki-012) 与 [ARCHITECTURE.md §10.1 / §10.3](../ARCHITECTURE.md#section-10-1)。

@@ -88,8 +88,8 @@
 | Phase 7 | 调度与多平台 | ✓ 抽象层收口完成 | [phase-7-scheduling-gateway.md](./phases/phase-7-scheduling-gateway.md) |
 | Phase 8 | 提示词优化与自我改进闭环 | ✓ 完成 | [phase-8-prompt-optimization.md](./phases/phase-8-prompt-optimization.md) |
 | Phase 9 | 证据优先收口与验收补强 | ✓ 完成 | [phase-9-evidence-first-hardening.md](./phases/phase-9-evidence-first-hardening.md) |
-| Phase 10 | 5min 主动感知与自主运维 | ✓ 完成 — 全链路验证通过（2026-08-03）（Checkpoint 16.4.1 部分实现，见 KI-003/KI-004） | [phase-10-active-monitoring.md](./phases/phase-10-active-monitoring.md) |
-| Phase 11 | Skill 语义检索升级（向量库 + 远程 Embedding + Summary + Hybrid 检索 + Query Rewriting + skill_view） | ✓ Implemented — 6 项需求全部实施，158/158 测试通过（Phase 11 验收时点；当前 Skill 相关测试共 213 条，见 README），K8s 部署验证（2026-08-08）（生产主链未注入 Chroma，见 KI-002） | [phase-11-skill-semantic-retrieval.md](./phases/phase-11-skill-semantic-retrieval.md) |
+| Phase 10 | 5min 主动感知与自主运维 | ✓ 完成 — 全链路验证通过（2026-08-03）（KI-003/KI-004 已于 2026-12-06 修复：`governed_advisory` 经 `tool_executor` 出具 receipt 并支持 Skill 落盘，容器重启类外部工具仍未新增） | [phase-10-active-monitoring.md](./phases/phase-10-active-monitoring.md) |
+| Phase 11 | Skill 语义检索升级（向量库 + 远程 Embedding + Summary + Hybrid 检索 + Query Rewriting + skill_view） | ✓ Implemented — 6 项需求全部实施，158/158 测试通过（Phase 11 验收时点；当前 Skill 相关测试共 213 条，见 README），K8s 部署验证（2026-08-08）（KI-002 已于 2026-12-06 修复，主链已注入持久化 Chroma + `blake2b` 降级） | [phase-11-skill-semantic-retrieval.md](./phases/phase-11-skill-semantic-retrieval.md) |
 | Phase 12 | BDI 信念去重与意图幂等性修复 | ✓ 完成 — 6 个 Checkpoint 全部实施，36 测试通过（2026-08-07） | [phase-12-bdi-belief-dedup.md](./phases/phase-12-bdi-belief-dedup.md), [RFC-006](./decisions/RFC-006-bdi-belief-dedup-intention-idempotency.md) |
 | Phase 13 | REST BFF 浏览器闭环与记忆可观测性 | ✓ 完成 — K8s 验收全部通过（2026-08-07） | [phase-13-rest-bff-bootstrap.md](./phases/phase-13-rest-bff-bootstrap.md) |
 | Phase 14 | 性能验证与 LLM 成本模型 | ✓ 已完成 — LLM 成本模型 4 Checkpoint 完成，37 测试通过（test_cost_model 24 + test_cost_report 13，2026-08-07）；方向二十一（系统压测）、方向二十二（SLO 定义）已取消 | [phase-14-performance-verification.md](./phases/phase-14-performance-verification.md) |
@@ -128,7 +128,7 @@
 | FR-7 | 系统必须支持 trace 回放 | [Phase 1](./phases/phase-1-execution-loop.md) |
 | FR-8 | 系统必须支持基于真实行为事件的评测 | [Phase 4](./phases/phase-4-evaluation.md) |
 | FR-9 | Skill 必须支持向量库存储与远程模型语义检索 | [RFC-005](./decisions/RFC-005-skill-semantic-retrieval-upgrade.md) |
-| FR-10 | Skill 检索必须通过远程调用 embedding 模型（硅基流动 BAAI/bge-m3）计算语义相似度（现状：主链向量通道未启用，见 KI-002） | [RFC-005](./decisions/RFC-005-skill-semantic-retrieval-upgrade.md) |
+| FR-10 | Skill 检索必须通过远程调用 embedding 模型（硅基流动 BAAI/bge-m3）计算语义相似度（现状：KI-002 已于 2026-12-06 修复，主链已注入持久化 Chroma + `blake2b` 降级，见 ARCHITECTURE §6.3） | [RFC-005](./decisions/RFC-005-skill-semantic-retrieval-upgrade.md) |
 | FR-11 | 每个 Skill 必须包含一句话摘要字段，用于与 task 描述做语义比对 | [RFC-005](./decisions/RFC-005-skill-semantic-retrieval-upgrade.md) |
 | FR-12 | BDI 监控循环中同一信念不得重复生成意图，已处理的信念必须被标记跳过 | [RFC-006](./decisions/RFC-006-bdi-belief-dedup-intention-idempotency.md) |
 | FR-13 | `add_intention` 必须对相同 description+tool_params 的 pending 意图做内容去重 | [RFC-006](./decisions/RFC-006-bdi-belief-dedup-intention-idempotency.md) |
@@ -204,7 +204,7 @@ Hermes 五柱升级（Phase 5-8）已完成（与 STRATEGY.md 口径一致），
 | 正式能力口径只承诺 GatewayAdapter 抽象层和统一路由 | ✅ Phase 7 口径已收敛 |
 | LLM token 成本较当前下降 20% 以上 | ✅ 已达成（Phase 8）——实测数据见 [CHANGELOG 2026-07-09「Phase 9 收口」P0-3 小节](../CHANGELOG.md#phase-9-收口---2026-07-09)（不可复核，详见 KI-011） |
 | 自我改进结论可通过单次成组对照验收稳定复现 | ⚠️ Phase 8 完成单次对照实验 PASS，未做多次重跑验证“稳定复现”；且证据文件未入库（KI-011） |
-| 所有新增能力都接入统一执行内核, 不形成旁路 | ⚠️ KI-003：remediation 动作绕过统一执行内核（不经五道关卡、无 receipt）；另调度能力未挂载=未接入（KI-001） |
+| 所有新增能力都接入统一执行内核, 不形成旁路 | ⚠️ KI-003 已于 2026-12-06 修复（`governed_advisory` 经 `tool_executor` 出具 receipt；容器重启类外部工具未新增）；调度能力仍未挂载（KI-001） |
 
 > **口径收敛说明**：五柱中四柱已完整交付并通过验收；调度柱库层已实现、生产未挂载，该缺口如实登记于 KNOWN_ISSUES.md（KI-001，现状注记权威处为 ARCHITECTURE §12.2），不影响其他四柱的完成判定。
 

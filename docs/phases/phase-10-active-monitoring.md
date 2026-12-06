@@ -328,3 +328,5 @@
 4. **ask_human 步骤移除**：改用 HITL_AUTO_APPROVE 自动审批，消除全链路阻塞
 5. **文档体系全量更新**：7×24 → 5min，统一监控验证周期
 6. **K8s 部署验证**：LLM_API_KEY 注入成功，deepseek/deepseek-chat 调用正常（2026-08-03 验证时点，当时走 OpenRouter；现已切换为 DeepSeek 官方 API）
+
+> **现状注记 2026-12-06**：原文为验收及 2026-09-03 审计时点口径；当前实况见 [KNOWN_ISSUES.md](../KNOWN_ISSUES.md#ki-003)（KI-003 与 KI-004 已于 commit `b0bc49e` 修复：`RemediationManager._execute_low_risk_action()` 已路由至 `tool_executor.execute_agent_command()` 以 `action_mode="governed_advisory"` 出具真实 receipt 与真实 `success`，`_try_create_skill()` 已接入反投毒门禁并支持可选 `SkillStore`/`PersistenceBackend` 落盘；容器重启/缓存清理类外部工具仍未新增，保持只读治理建议模式）。

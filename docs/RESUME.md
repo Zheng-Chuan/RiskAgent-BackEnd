@@ -61,7 +61,7 @@
 
 ## 后续进度 (Phase 10-14)
 
-- Phase 10-14 全部完成: Phase 10 5min 主动监控闭环 (2026-08-03 验证通过)、Phase 11 Skill 语义检索 (RFC-005 Implemented)、Phase 12 BDI 信念去重 (36 测试通过)、Phase 13 REST BFF (9 端点验收)、Phase 14 LLM 成本模型 (方向二十一/二十二已取消)（其中 Phase 10 Checkpoint 16.4.1 自主处置部分实现，见 KI-003/KI-004；Phase 11 生产主链未注入 Chroma、向量通道未启用，见 KI-002，现状注记权威处 ARCHITECTURE §6.3）
+- Phase 10-14 全部完成: Phase 10 5min 主动监控闭环 (2026-08-03 验证通过)、Phase 11 Skill 语义检索 (RFC-005 Implemented)、Phase 12 BDI 信念去重 (36 测试通过)、Phase 13 REST BFF (9 端点验收)、Phase 14 LLM 成本模型 (方向二十一/二十二已取消)（其中 KI-002/KI-003/KI-004/KI-012 等缺陷已于 2026-12-06 commit `b0bc49e` 修复，容器重启类外部工具仍未新增，现状注记权威处 ARCHITECTURE §6.3）
 - LLM 网关切换 (2026-08-14): Chat 切 DeepSeek 官方 API (deepseek-v4-flash, 显式深度思考), embedding 切硅基流动 BAAI/bge-m3 (1024 维, Chroma 维度自愈)（网关与定价详情见 ARCHITECTURE §10.2 / .env.example）
 - 安全加固 (2026-08-11): HITL_AUTO_APPROVE 默认关闭 (fail-safe)、/api/* 鉴权 fail-closed、Redis 密码、弱密码治理
 - K8s/CI 演进: Chroma 镜像与客户端对齐 0.5.23; CI Docker 构建补 g++ (chroma-hnswlib 源码编译), pipeline 全绿
@@ -69,6 +69,7 @@
 - 2026-08-25: 经决策取消全部规划中事项（移除 RFC-007 及全部前瞻引用，commit 4354776 + 收尾 1778dfe），文档体系仅反映已交付现状
 - 2026-09-02 / 2026-09-03: 两轮文档-代码一致性审计修复（commit 4c5b2fa 及 commit 2188db3）+ 新建 docs/KNOWN_ISSUES.md 缺陷登记册（代码层已知缺口登记与文档分离，文档不再以"已修复"掩盖未落地能力）
 - 2026-09-04: 文档体系结构改进（单一事实源+引用约定+KI 修复 checklist，commit 6a3f509；评审收尾 commit ffae479）
+- 2026-12-06: 缺陷批量修复与 Harness 加固（commit `b0bc49e` + CI/K8s 收尾 `1ef8291`/`15e9ccf`/`d801f79`/`1f75955`）：修复 KI-002~010、KI-012、KI-013（KI-001/KI-011 仍未修复）；落地 `WorkerContext`/`worker_budget`、`watchdog.py`、副作用 `idempotency_key` 重放缓存、`prompt_guard.py` `<untrusted_data>` 及 `skill_safety.py` 反投毒门禁；本地单测 `902 passed in 214.93s`，CI 绿；在 `volc-ecs` `k3s`（`risk-agent` namespace）完成 Traefik Ingress + Ratelimit/BasicAuth + MySQL 种子 + 持久化 Chroma + FrontEnd/SSE HTTP 200 联调验证（Single-agent vs Multi-agent 基线、`pass^k` 与 Cohen's κ 校准待 12-08 运行）
 
 ## 与其他文档关系
 

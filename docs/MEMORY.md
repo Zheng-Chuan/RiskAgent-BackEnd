@@ -566,7 +566,7 @@ private memory 只是辅助角色隔离和局部状态保存.
 但它属于 knowledge 子系统.
 记忆主链当前真正使用的是 Redis + 进程内 `SemanticIndexer`.
 
-Skill 系统设计后端为 Chroma（RFC-005 需求一），但主链未注入 `llm_client`/`chroma_store`，故实际仍为 `SemanticIndexer`（见 KNOWN_ISSUES KI-002）。
+Skill 系统已于 2026-12-06（commit `b0bc49e`）修复 KI-002：主链已向 `SkillStore` 注入 `SkillEmbeddingClient` 与持久化 `ChromaVectorStore`（远程 embedding 不可用时降级为 `blake2b` 确定性稠密向量）；而记忆系统本身仍独立使用 Redis + 进程内 `SemanticIndexer`（见 KNOWN_ISSUES KI-002 与 ARCHITECTURE §6.3）。
 
 ## 6. 一句话总结
 

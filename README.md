@@ -96,7 +96,7 @@
 - [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)
 - [docs/decisions/](docs/decisions/)
 - [docs/phases/](docs/phases/)
-- [monitoring/README.md](monitoring/README.md)（含本地默认口令，生产必须经 GF_SECURITY_ADMIN_PASSWORD / values 覆盖）
+- [monitoring/README.md](monitoring/README.md)（Grafana 不再内嵌默认口令，须经 `GF_SECURITY_ADMIN_PASSWORD` / Secret 注入，见 KI-013）
 
 ## 文档治理约定
 
@@ -107,7 +107,7 @@
 |---|---|---|
 | LLM 网关供应商/模型/定价 | `.env.example` + [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §10.2 | 一句结论 + 括注指向权威源 |
 | 提示分层实测数字 | [CHANGELOG 2026-07-09「Phase 9 收口」P0-3 小节](CHANGELOG.md#phase-9-收口---2026-07-09) | 指向该条目 + KI-011 不可复核注记 |
-| Chroma 向量通道状态 | [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) KI-002（现状注记权威处 ARCHITECTURE §6.3） | 只保留一句结论 +（见 KI-002） |
+| Chroma 向量通道状态 | [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) KI-002（现状注记权威处 ARCHITECTURE §6.3） | 一句结论 +（KI-002 已修复，详情见 ARCHITECTURE §6.3） |
 | 调度挂载状态 | [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) KI-001（现状注记权威处 ARCHITECTURE §12.2） | 只保留一句结论 +（见 KI-001） |
 | run_trace.v2 追踪能力细节 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §1 Step 8 | 短结论 + 指向对应章节 |
 
@@ -125,8 +125,8 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# 运行测试
-PYTHONPATH=src python -m pytest tests/ -v
+# 运行测试（请勿直接调用 .venv/bin/pytest，若移动目录其 shebang 可能失效）
+PYTHONPATH=src .venv/bin/python -m pytest tests/unit/ -v
 
 # 启动服务
 make up
@@ -178,8 +178,18 @@ make k8s-uninstall
 - `Phase 7`: Gateway public API 已收口到 `GatewayAdapter` `GatewayMessage` `GatewayRouter`
 - `Phase 8`: 对照实验已完成, 提示分层实测数据见 [CHANGELOG 2026-07-09「Phase 9 收口」P0-3 小节](CHANGELOG.md#phase-9-收口---2026-07-09)（证据文件未入库、不可复核，见 KNOWN_ISSUES KI-011）
 - `Phase 9`: 所有 8 个 checkpoint 全部通过, P0-1 (修复 Memory A/B 退化), P0-2 (Prompt A/B 对照实验), P0-3 (成本收益报告) 全部完成
-- **Phase 10**: 5min 主动感知与自主运维 — ✓ 完成 — 全链路验证通过（2026-08-03），感知→告警→LLM处置→Trace completed（常驻感知守护进程 + 真实数据源接入 + 预过滤层 + K8s 适配）（Checkpoint 16.4.1 部分实现，见 KI-003/KI-004）
-- **Phase 11**: Skill 语义检索升级 — ✓ Implemented — 6 项需求全部实施（2026-08-08），Chroma 向量库 + 远程 Embedding（网关与模型详情见 ARCHITECTURE §10.2 / .env.example）+ Summary 摘要字段 + Hybrid 检索（向量 + BM25, α=0.7）+ Query Rewriting（LLM 改写 + LRU 缓存）+ skill_view 工具，验收时 158/158 Skill 相关测试通过；当前实测共 213 条 Skill 相关测试（`PYTHONPATH=src python -m pytest tests/unit -k skill --collect-only` 收集数，2026-08 实测），K8s 部署验证通过（Helm revision 18），已知限制：Chroma 向量通道生产未启用，实际为 SemanticIndexer + BM25（见 KNOWN_ISSUES KI-002，现状注记权威处 ARCHITECTURE §6.3）
+- **Phase 10**: 5min 主动感知与自主运维 — ✓ 完成 — 全链路验证通过（2026-08-03），感知→告警→LLM处置→Trace completed（常驻感知守护进程 + 真实数据源接入 + 预过滤层 + K8s 适配）（KI-003/KI-004 已于 commit `b0bc49e` 修复：`governed_advisory` 经 `tool_executor` 出具 receipt 并支持 Skill 落盘，容器重启类外部工具仍未新增）
+- **Phase 11**: Skill 语义检索升级 — ✓ Implemented — 6 项需求全部实施（2026-08-08），Chroma 向量库 + 远程 Embedding（网关与模型详情见 ARCHITECTURE §10.2 / .env.example）+ Summary 摘要字段 + Hybrid 检索（向量 + BM25, α=0.7）+ Query Rewriting（LLM 改写 + LRU 缓存）+ skill_view 工具，验收时 158/158 Skill 相关测试通过；当前实测共 213 条 Skill 相关测试（`PYTHONPATH=src python -m pytest tests/unit -k skill --collect-only` 收集数，2026-08 实测），K8s 部署验证通过（Helm revision 18）；KI-002 已于 commit `b0bc49e` 修复（主链已注入持久化 Chroma + `blake2b` 本地稠密向量降级，权威现状见 ARCHITECTURE §6.3）
 - **Phase 12**: BDI 信念去重与意图幂等性修复 — ✓ 完成 — 6 个 Checkpoint 全部实施，36 测试通过（2026-08-07），双层去重防护（信念层 + 意图层），RFC-006 Accepted, Implemented
 - **Phase 13**: REST BFF 浏览器闭环与记忆可观测性 — ✓ 完成 — K8s 验收全部通过（2026-08-07），9 项验收全部通过（含 /health 基础设施端点与脱敏验证；BFF 业务端点实为 7 个，参见 ARCHITECTURE §9.1）+ 5/5 前端联调通过，SSE 实时推送验证，脱敏验证通过
-- **Phase 14**: 性能验证与 LLM 成本模型 — 方向二十已完成 — LLM 成本模型 4 个 Checkpoint 全部完成（2026-08-07），37 个测试通过，成本计算不再为 0，by_agent_stage 维度统计，三级熔断器（5min/1h/24h（5min 为档位标签，实际共用 1h 窗口，见 KI-012）），成本预估表（5min/1h/24h/7d），集成 ProactiveBudget，新增 /api/llm/cost-model 端点；方向二十一（系统压测）与方向二十二（SLO 定义）已按决策取消
+- **Phase 14**: 性能验证与 LLM 成本模型 — 方向二十已完成 — LLM 成本模型 4 个 Checkpoint 全部完成（2026-08-07），37 个测试通过，成本计算不再为 0，by_agent_stage 维度统计，三级熔断器（`5min` / `1h` / `24h`，KI-012 已于 commit `b0bc49e` 修复为各自独立窗口），成本预估表（5min/1h/24h/7d），集成 ProactiveBudget，新增 /api/llm/cost-model 端点；方向二十一（系统压测）与方向二十二（SLO 定义）已按决策取消
+
+## 2026-12-06 Harness 加固、缺陷修复与 k3s 实况
+
+- **缺陷批量修复（commit `b0bc49e`，配套 CI/K8s 修正 `1ef8291` / `15e9ccf` / `d801f79` / `1f75955`）**：`KI-002`~`KI-010`、`KI-012`、`KI-013` 已修复；`KI-001`（`CronManager` 生产入口未挂载）与 `KI-011`（评测证据文件未入库）仍为未修复（见 [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)）。
+- **Harness 运行时防护（commit `b0bc49e`）**：新增 `WorkerContext` 与 `worker_budget` 上下文隔离、`orchestration/watchdog.py`（步级超时兜底、最大图步数上限、重复工具调用熔断）、副作用工具 `idempotency_key` + 有界 TTL 重放缓存、`governance/prompt_guard.py` `<untrusted_data>` 标签隔离及 `skills/skill_safety.py` 反投毒门禁（技术细节见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §2/§6/§7）。
+- **验证与 CI 状态**：commit `b0bc49e` 后本地单元测试全量 `902 passed in 214.93s`（`PYTHONPATH=src .venv/bin/python -m pytest tests/unit/`）；GitHub Actions `Unit Tests` 与 `Build & Push Image (ghcr.io)` 流水线（`.github/workflows/ci.yml`）全绿（详见 [docs/ci-cd.md](docs/ci-cd.md)）。
+- **k3s 生产部署实况（`volc-ecs`，`risk-agent` namespace）**：
+  - 镜像策略：CI 构建并推送 `ghcr.io`，因 ECS 节点拉取 `ghcr.io` CDN 限速约 17.9 KB/s（`ghcr.m.daocloud.io` 返回 403），实际在 ECS 本机构建同款 `linux/amd64` 镜像并导入 `k3s containerd`（`imagePullPolicy: IfNotPresent`，见 [deploy/k8s/values-k3s.yaml](deploy/k8s/values-k3s.yaml)）。
+  - 在线验证：Traefik Ingress + `risk-agent-ratelimit` + `risk-agent-basicauth`（`removeHeader: true`）+ FrontEnd Nginx Bearer 代理；MySQL 已灌入种子数据（`24` 条 positions、`7` 条 alerts）；Chroma 持久化就绪（`chroma_enabled=True persist_dir_exists=True`）；`GET /`、`GET /api/agents`、`POST /api/tasks`（5 节点 TaskGraph）、`GET /api/stream`（SSE）均返回 HTTP 200。
+  - **已观测限制与待办**：`main.py` 后台 `proactive_monitors` 持续运行周期性 LLM 循环（`deepseek-v4-flash`，约 4 分钟观测 ~102k tokens，偶现 `completion=256` `BAD_LLM_OUTPUT` 回退；硅基流动欠费 HTTP 402 时 Skill Chroma 平滑降级为 `blake2b` 本地稠密向量）；联调测试任务 `1796536761-e244cfb9-run` 在 `HITL_AUTO_APPROVE=false`/队列繁忙下保持 `status=running`、`step_1..step_5=pending`；Single-agent vs Multi-agent 基线、`pass^k` 及 LLM-as-Judge Cohen's κ 校准尚未执行（计划 2026-12-08 运行）。

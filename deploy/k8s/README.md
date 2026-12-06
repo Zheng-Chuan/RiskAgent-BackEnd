@@ -85,8 +85,9 @@ make k8s-uninstall    # helm uninstall riskagent -n riskagent
 ```
 
 ## 环境配置（values 文件）
-`values.yaml` 为默认基线（覆盖 `.env.example` 绝大多数配置项；已知缺口：`LLM_COST_PROMPT_PER_1K` / `LLM_COST_COMPLETION_PER_1K` 未纳入 values 与 configmap，生产无法经 Helm 覆盖成本单价，见 [docs/KNOWN_ISSUES.md](../../docs/KNOWN_ISSUES.md) KI-007），其余 values 文件均为其覆盖层：
+`values.yaml` 为默认基线（已覆盖 `.env.example` 配置项，含 `LLM_COST_PROMPT_PER_1K` / `LLM_COST_COMPLETION_PER_1K`；`KI-007` 与 `KI-013` 已于 commit `b0bc49e` 修复，启用 Grafana 时须提供非空且非历史默认弱密码的 `grafana.adminPassword`），其余 values 文件均为其覆盖层：
 - `values-dev.yaml`：开发环境——降配资源、镜像 tag `dev`（`make k8s-deploy-dev`）
 - `values-prod.yaml`：生产环境——`pullPolicy: Always` + 更大持久化卷（`make k8s-deploy`）
+- `values-k3s.yaml`：k3s 单节点/轻量集群生产配置（`volc-ecs`，`risk-agent` namespace）——`image.repository: ghcr.io/zheng-chuan/riskagent-backend`、`image.pullPolicy: IfNotPresent`（`templates/mcp-server-deployment.yaml` 于 commit `1f75955` 接线）、关闭独立 Chroma StatefulSet（`chroma.enabled: false`）并启用本地 PVC `templates/chroma-local-pvc.yaml` 挂载 `/app/data/chroma`、禁用 Prometheus/Grafana；另 MySQL 初始化已包含 `sql/05_add_skill_summary_column.sql`（`KI-009` 修复）。注：因 ECS 节点拉取 `ghcr.io` 限速约 17.9 KB/s（`ghcr.m.daocloud.io` 403），实际部署采用 ECS 本机构建同款 `linux/amd64` 镜像后导入 `k3s containerd`，配合 Traefik Ingress（`risk-agent-ratelimit` + `risk-agent-basicauth` `removeHeader: true`）与 FrontEnd Nginx Bearer 代理对外服务。
 - `values-ci.yaml`：CI（GitHub Actions kind 集群）专用——资源进一步缩减、`image.pullPolicy: Never`（kind load 模式）、禁用 Prometheus/Grafana 以节省 runner 资源；由 `.github/workflows/ci.yml` 使用，非手动部署目标（资源明细见 `docs/ci-cd.md`）
 - `values-local-e2e.yaml`：本地 E2E 演示专用——显式开启 `security.allowUnauthenticated=true` 与 `hitl.autoApprove=true` 逃生舱（前端/验收脚本不携带 Token、无人值守自动审批），并禁用 Prometheus/Grafana；**生产环境严禁使用**（`values.yaml` 中两项默认均为 `false`）

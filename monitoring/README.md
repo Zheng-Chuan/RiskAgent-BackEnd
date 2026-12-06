@@ -15,7 +15,7 @@ docker compose --profile monitoring up -d
 ### 访问服务
 
 - **Prometheus**: http://localhost:9090
-- **Grafana**: http://localhost:3000 (用户名 `admin`, 密码为 compose 默认值 `A5aIGZZdwSkRQeCxhkciBA`, 可经环境变量 `GF_SECURITY_ADMIN_PASSWORD` 覆盖)
+- **Grafana**: http://localhost:3000 (用户名 `admin`, 密码须通过环境变量 `GF_SECURITY_ADMIN_PASSWORD` 显式注入；commit `b0bc49e` 起已移除默认弱口令)
 
 ### 停止监控
 
@@ -47,7 +47,7 @@ docker compose --profile monitoring stop prometheus grafana
 
 - 数据源自动配置：`monitoring/grafana/provisioning/datasources/prometheus.yml`
 - 默认用户名：`admin`（compose 硬编码 `GF_SECURITY_ADMIN_USER: admin`，仅密码可覆盖）
-- 默认密码：`A5aIGZZdwSkRQeCxhkciBA`（可经环境变量 `GF_SECURITY_ADMIN_PASSWORD` 覆盖）
+- 默认密码：已于 commit `b0bc49e` 移除明文默认口令，启动前必须通过 `.env` / 环境变量设置 `GF_SECURITY_ADMIN_PASSWORD`（K8s 启用 `grafana.enabled=true` 时 `secrets.yaml` 亦强制校验非空且拒绝历史弱口令）
 
 ## 监控指标
 

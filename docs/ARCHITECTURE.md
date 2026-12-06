@@ -10,7 +10,8 @@
   - [2.4 审批拦截机制](#section-2-4)
   - [2.5 意外中断的上下文恢复机制](#section-2-5)
   - [2.6 执行受阻后的 TaskGraph 修改与续跑机制](#section-2-6)
-  - [2.7 优缺点](#section-2-7)
+  - [2.7 运行时 Harness 防护（2026-12-06 新增）](#section-2-7)
+  - [2.7.1 优缺点](#section-2-7-legacy)
   - [2.8 关键代码出处](#section-2-8)
 - [3. Agent BDI 心智架构](#section-3)
   - [3.1 定位与三者关系](#section-3-1)
@@ -649,7 +650,16 @@ if runtime_replan is not None:
 ```
 
 <a id="section-2-7"></a>
-## 2.7 优缺点
+## 2.7 运行时 Harness 防护（2026-12-06 新增）
+
+- **Worker 上下文隔离与预算（`WorkerContext` / `worker_budget`）**：[node_executors.py](../src/riskagent_backend/orchestration/node_executors.py) 的 `delegate` 节点向子 Agent 仅传递直接父节点输出（`direct_parent_ids`）与受限 `worker_budget`，隔离无关全局上下文。
+- **Watchdog 守卫（[watchdog.py](../src/riskagent_backend/orchestration/watchdog.py)）**：
+  - `resolve_step_timeout_seconds()`：为每个节点强制兜底超时（默认 `30s` / `DEFAULT_STEP_TIMEOUT_MS=30000`），避免无界挂起。
+  - `resolve_max_graph_steps()`：`TaskGraphExecutor` 执行上限（默认 `50` / `DEFAULT_MAX_GRAPH_STEPS=50`），防止异常重规划或循环扩图耗尽资源。
+  - `ToolCallWatchdog`：线程安全有界（`_MAX_TRACKED_RUNS=1024`）按 `run_id` 统计 `(target_agent, action, params_hash)` 调用次数，同一参数重复调用超过 `DEFAULT_MAX_IDENTICAL_TOOL_CALLS=3` 次时阻断并返回 `watchdog_repeated_tool_call`（归入 `permission` 失败分类）。
+
+<a id="section-2-7-legacy"></a>
+## 2.7.1 优缺点
 
 | 维度 | 优点 | 缺点 |
 |------|------|------|
@@ -674,6 +684,7 @@ if runtime_replan is not None:
 | 主链接入点 | [proactive_workflow.py](../src/riskagent_backend/orchestration/proactive_workflow.py) | `ProactiveBackEndWorkflow.run()` Step 4 |
 | 运行时重规划 | [proactive_workflow.py](../src/riskagent_backend/orchestration/proactive_workflow.py) | `_maybe_runtime_replan()` |
 | 恢复请求处理 | [proactive_workflow.py](../src/riskagent_backend/orchestration/proactive_workflow.py) | `run()` resume 路径 |
+| Watchdog 守卫 | [watchdog.py](../src/riskagent_backend/orchestration/watchdog.py) | `ToolCallWatchdog` / `resolve_step_timeout_seconds()` / `resolve_max_graph_steps()` |
 
 <a id="section-3"></a>
 # 3. Agent BDI 心智架构
@@ -1842,7 +1853,7 @@ Skill 系统实现从执行经验中自动创建、复用、改进 Skill 的闭�
     v
 [SkillStore]                       # 存储
     | 内存 dict[skill_id, skill]
-    | Chroma 向量库 (riskagent-skills collection；embedding 模型/维度与启用现状见 §6.3、§6.5，KI-002)
+    | Chroma 向量库 (riskagent-skills collection；见 §6.3)
     | MySQL 持久化 (异步, 含 summary 列)
     v
 [planning 阶段]
@@ -1956,6 +1967,8 @@ Skill 系统实现从执行经验中自动创建、复用、改进 Skill 的闭�
 
 > **现状注记 2026-09-03**：原文为 Phase 11 验收时点口径；当前实况见 KNOWN_ISSUES KI-002。Chroma 向量检索需构造 `SkillStore(llm_client=..., chroma_store=...)` 注入方生效；当前主链（proactive_workflow.py）以无参 `SkillStore()` 构造，`_chroma_enabled` 恒为 False，Hybrid 检索的向量分数实际来自进程内 `SemanticIndexer`（词袋模型，128 维）。该缺口已登记于 docs/KNOWN_ISSUES.md（KI-002）。
 
+> **现状注记 2026-12-06**：**KI-002 已于 commit `b0bc49e` 修复**。`ProactiveBackEndWorkflow` 现向 `SkillStore` 注入 `SkillEmbeddingClient`（[skill_embedding.py](../src/riskagent_backend/skills/skill_embedding.py)）与持久化 `ChromaVectorStore(persist_dir=...)`（[chroma_store.py](../src/riskagent_backend/knowledge/chroma_store.py)）；当未配置远程 key 或上游 embedding 失败（如硅基流动 HTTP 402）时平滑降级为 `embed_text_dense` `blake2b` 确定性本地稠密向量。k3s 生产实测已验证 `chroma_enabled=True persist_dir_exists=True`。另 `SkillProposer` 与 `SkillStore` 已接入 [skill_safety.py](../src/riskagent_backend/skills/skill_safety.py) 反投毒门禁（拦截提示注入、RBAC/HITL 绕过、凭据外泄、破坏性命令与失败 receipt 来源）。
+
 **Redis 不存储 Skill**：与记忆模块不同,Skill 不用 Redis,直接走 MySQL 持久化。
 
 **Phase 11 升级（RFC-005 Implemented）**：
@@ -2053,9 +2066,9 @@ async def retrieve_applicable_skills(self, *, task, intent, skill_enabled=True):
 
 **Phase 11 升级（RFC-005 Implemented）**：
 - **Query Rewriting**：`_rewrite_query()` 调用 LLM 将短 query 扩展为检索导向 query, LRU 缓存（256 条）避免重复调用, 超时/fallback 到原始 query
-- **Hybrid 检索**：向量 ANN 检索（Chroma）+ BM25 关键词检索（`_keyword_fallback_search`）加权合并, α=0.7, 分数归一化。**实际现状**：主链向量通道未启用，Hybrid 中的“向量分数”实际来自进程内 `SemanticIndexer` + BM25——embedding 模型/维度/词袋维度等细节见 [§6.3 现状注记](#section-6-3)（KI-002）
+- **Hybrid 检索**：向量 ANN 检索（Chroma）+ BM25 关键词检索（`_keyword_fallback_search`）加权合并, α=0.7, 分数归一化（KI-002 已于 2026-12-06 修复，主链已注入持久化 Chroma + `SkillEmbeddingClient`，详见 [§6.3 注记](#section-6-3)）
 - **轻量注入**：plan 前只注入 summary 列表（name + summary, 约 0.5-1K tokens）, LLM 需要详情时调用 `skill_view` 工具按需加载
-- **Fallback 降级**：embedding 供应商不可用（如硅基流动服务异常或 key 失效）时, embedding 调用失败, 降级为纯 BM25 关键词检索, 不阻断链路。**注**：当前主链向量通道未启用，该 fallback 实际未触发过，现状见 [§6.3 注记](#section-6-3)（KI-002）
+- **Fallback 降级**：远程 embedding 不可用（如硅基流动 HTTP 402 或未配置 key）时，`SkillEmbeddingClient` 平滑降级为 `blake2b` 本地稠密向量（`embed_text_dense`），Chroma 不可用时再降级为纯 BM25，不阻断主链（详见 [§6.3 注记](#section-6-3)）
 
 **关键设计**：
 - **max_skills=3**：防止 prompt 膨胀
@@ -2172,7 +2185,7 @@ async def check_and_propose_revision(self, *, skill_id, run_id, execution_result
 | 缺点 | 风险等级 | 缓解措施 |
 |---|---|---|
 | **内存存储,重启丢失** | 中 | MySQL 异步持久化,启动时 restore_from_persistence() |
-| **语义索引仅作 fallback** | 低 | 设计口径为 Chroma ANN + BM25 Hybrid；当前主链向量通道未启用，实际为 SemanticIndexer + BM25（现状见 [§6.3 注记](#section-6-3)，KI-002）；记忆系统仍独立使用 SemanticIndexer |
+| **语义索引仅作 fallback** | 低 | KI-002 已于 2026-12-06 修复，主链已启用 Chroma ANN + BM25 Hybrid，远程 embedding 失败时降级为 `blake2b` 本地稠密向量（现状见 [§6.3 注记](#section-6-3)）；记忆系统仍独立使用 SemanticIndexer |
 | **Skill 噪音污染** | 高 | confidence policy + 自动降级 + SkillGovernor 过滤 |
 | **异步落盘失败** | 低 | fire-and-forget 可能丢失,但影响小(可重新创建) |
 | **修订质量不可控** | 中 | SkillReviser 基于 critic issues,但 LLM 生成的修订可能不准确 |
@@ -2191,6 +2204,8 @@ async def check_and_propose_revision(self, *, skill_id, run_id, execution_result
 |---|---|---|
 | Skill 契约 | [skill_contract.py](../src/riskagent_backend/skills/skill_contract.py) | `Skill` / `validate_skill()` |
 | Skill 存储 | [skill_store.py](../src/riskagent_backend/skills/skill_store.py) | `SkillStore` |
+| Skill 向量客户端 | [skill_embedding.py](../src/riskagent_backend/skills/skill_embedding.py) | `SkillEmbeddingClient` |
+| Skill 反投毒门禁 | [skill_safety.py](../src/riskagent_backend/skills/skill_safety.py) | `validate_skill_safety()` / `assert_skill_safe()` |
 | Skill 创建 | [skill_proposer.py](../src/riskagent_backend/skills/skill_proposer.py) | `SkillProposer.propose()` |
 | Skill 检索注入 | [skill_injector.py](../src/riskagent_backend/skills/skill_injector.py) | `SkillInjector.retrieve_applicable_skills()` |
 | Skill 使用跟踪 | [skill_usage_tracker.py](../src/riskagent_backend/skills/skill_usage_tracker.py) | `SkillUsageTracker.record_usage()` |
@@ -2454,6 +2469,9 @@ def build_stable_tier(self, *, agent_role, tools_index, behavior_rules):
 - **统一入口**：无论 MCP 外部调用还是 TaskGraph 内部调用，都走 `execute_agent_command()` 主路径
 - **回执标准化**：所有工具执行返回 `agent_receipt.v1`，包含完整的审计信息
 - **失败分类**：`failure_classification` 将错误分为 permission/validation/timeout/dependency/runtime，用于重试决策
+- **幂等与防注入加固（2026-12-06 新增）**：
+  - 副作用工具支持确定性 `idempotency_key` 与线程安全有界 TTL 重放缓存 `_IdempotencyCache`（默认 `maxsize=1024, ttl_s=3600s`），重复提交返回缓存 receipt 而不二次执行副作用。
+  - [prompt_guard.py](../src/riskagent_backend/governance/prompt_guard.py) 对工具输出/观测载荷标注 `trust_level="untrusted"`（`tag_untrusted_payload()`），注入上下文时经 `wrap_untrusted_data()` 包裹为 `<untrusted_data source="...">...</untrusted_data>` 并配合 `UNTRUSTED_DATA_SYSTEM_INSTRUCTION` 防护间接提示注入。
 
 <a id="section-7-7"></a>
 ## 7.7 五道治理关卡
@@ -2532,6 +2550,7 @@ def build_stable_tier(self, *, agent_role, tools_index, behavior_rules):
 | MCP Prompts | [mcp_prompts.py](../src/riskagent_backend/prompts/mcp_prompts.py) | `register_prompts()` |
 | K8s 部署 | [mcp-server-deployment.yaml](../deploy/k8s/templates/mcp-server-deployment.yaml) | Deployment + Service |
 | 错误响应 | [errors.py](../src/riskagent_backend/tools/errors.py) | `error_payload()` |
+| 提示注入隔离 | [prompt_guard.py](../src/riskagent_backend/governance/prompt_guard.py) | `wrap_untrusted_data()` / `tag_untrusted_payload()` |
 | 治理决策 | [ADR-004](decisions/ADR-004-tool-governance.md) | 零信任工具治理体系 |
 
 <a id="section-8"></a>
@@ -2770,6 +2789,10 @@ proactive_event → workflow.start_from_event()
 - 熔断后系统降级为被动响应模式
 - 成本可控是 5min 主动监控的前提
 
+> **2026-12-06 现状注记（KI-003/KI-004 修复与 k3s 实测）**：
+> - `RemediationManager`（[remediation.py](../src/riskagent_backend/perception/remediation.py)）已于 commit `b0bc49e` 修复 KI-003 与 KI-004：`_execute_low_risk_action()` 现路由至 `tool_executor.execute_agent_command()` 以 `action_mode="governed_advisory"` 出具真实 receipt 并基于真实执行结果设置 `success`；`_try_create_skill()` 已接入反投毒安全门禁并支持可选 `SkillStore`/`PersistenceBackend` 落盘（注：容器重启/缓存清理类外部工具未新增，保持只读治理建议模式）。
+> - k3s 生产实测下，`main.py` 常驻 `proactive_monitors` 会周期性触发 `deepseek-v4-flash` LLM 循环（约 4 分钟内观测消耗 ~102k tokens，偶现 `completion=256` 导致的 `BAD_LLM_OUTPUT` 回退）。
+
 <a id="section-8-9"></a>
 ## 8.9 关键代码出处
 
@@ -2845,15 +2868,15 @@ REST BFF（Backend For Frontend）服务层是 Phase 13 新增的产品能力层
 <a id="section-9-5"></a>
 ## 9.5 nginx 反向代理
 
-前端通过 nginx 反向代理将 `/api/*` 请求转发到后端 mcp-server 服务（K8s ClusterIP）。nginx 配置不在本仓库，前端代码也不在本仓库。
+前端代码由独立仓库 `RiskAgent-FrontEnd` 维护（含 `deploy/nginx/default.conf` 与 `deploy/helm/riskagent-frontend/`）：通过 Nginx 反向代理将 `/api/*` 转发至后端 `mcp-server` Service，在 `/api/stream` 禁用缓冲与缓存（`proxy_buffering off`、`proxy_read_timeout 3600s`），并通过 `entrypoint.sh` 注入后端 `Authorization: Bearer` 鉴权头。
 
 <a id="section-9-6"></a>
 ## 9.6 缺点与风险
 
 | 缺点 | 风险等级 | 说明 |
 |------|---------|------|
-| **ClusterIP 无 Ingress** | 中 | 当前仅 K8s ClusterIP 暴露，外部访问需 port-forward 或 Ingress 控制器 |
-| **前端代码不在本仓库** | 中 | 前端 MVP 页面代码独立维护，接口变更需手动同步 |
+| **Ingress 与外网接入** | 低 | 本地/CI 仍可使用 `port-forward`；2026-12-06 已在 `volc-ecs` k3s（`risk-agent` namespace）接入 Traefik Ingress + `risk-agent-ratelimit` + `risk-agent-basicauth`（`removeHeader: true`） |
+| **前端独立仓库演进** | 中 | 前端由 `RiskAgent-FrontEnd` 独立维护，REST/SSE 接口变更需跨仓同步 |
 | **运行时注册表与持久化状态短暂不一致** | 低 | 运行时注册表是内存态，任务完成后异步持久化到 MemoryStore |
 | **智能体状态是派生态** | 低 | `GET /api/agents` 来源于工作流单例角色对象和最近 trace，不能承诺强一致 |
 
@@ -2868,7 +2891,7 @@ LLM 成本治理是 Phase 14 新增的治理层，对多 Agent 调用的 token �
 TokenTracker（[token_tracker.py](../src/riskagent_backend/llm/token_tracker.py)）按 `agent_name + stage` 双维度统计 token 消耗，使用滑动窗口设计：
 
 - **维度**：每个 Agent 的每个执行阶段（intent / plan / execute / finalize 等）独立统计
-- **滑动窗口**：**1h + 24h 两个窗口**同时维护（`__init__(window_s=3600, daily_window_s=86400)`）；5min 仅是 CostCircuitBreaker 的预算档位标签，不由 TokenTracker 维护
+- **滑动窗口**：同时维护 **5min / 1h / 24h 三个窗口**（commit `b0bc49e` 修复 KI-012，`summary()` 现分别统计三档窗口，不再混用 1h 数据）
 - **数据结构**：内存中的 `deque[TokenUsageRecord]`（小时窗口 + 日窗口各一个 deque），按时间戳自动淘汰过期记录
 
 <a id="section-10-2"></a>
@@ -2904,7 +2927,7 @@ CostCircuitBreaker（[cost_circuit_breaker.py](../src/riskagent_backend/governan
 | L2 | 1h | 500,000 | $0.10 | 同上 |
 | L3 | 24h | 10,000,000 | $2.00 | 同上 |
 
-> **窗口口径注（KI-012）**：三级档位共用 TokenTracker `summary()` 的同一份 1h 窗口数据，L1“5min”为档位标签而非真实统计窗口，实际按 1h 累计值判断，详见 KI-012。
+> **窗口口径注（KI-012 已于 2026-12-06 commit `b0bc49e` 修复）**：`TokenTracker.summary()` 现分别输出 `5min` / `1h` / `24h` 各自窗口的 token 与成本统计，`CostCircuitBreaker` 按各档位对应真实窗口检查预算。
 
 **熔断行为**：三级触发返回同构 `{"should_block": bool, "reason": str, "level": str}`，唯一消费方 `ProactiveBudgetManager` 统一阻断本次主动运行（不区分级别差异行为）。
 
@@ -2937,7 +2960,7 @@ CostCircuitBreaker 与 `ProactiveBudgetManager` 联动：
 | **纯内存存储** | 中 | TokenTracker 和 CostCircuitBreaker 数据存储在内存中，服务重启后丢失统计数据 |
 | **定价表需手动更新** | 低 | 供应商定价变更时需手动更新 cost_model.py |
 | **预估精度依赖历史数据** | 低 | 新部署时无历史数据，预估精度较低 |
-| **5min 档位与数据窗口错配** | 中 | 三级档位共用 TokenTracker `summary()` 的同一份 1h 窗口数据，L1“5min”为档位标签而非真实统计窗口，实际按 1h 累计值判断（KI-012） |
+| **5min 档位与数据窗口错配** | 已修复 | KI-012 已于 2026-12-06（commit `b0bc49e`）修复，`TokenTracker.summary()` 与 `CostCircuitBreaker` 现按 `5min` / `1h` / `24h` 各自独立窗口判断 |
 
 <a id="section-11"></a>
 # 11. 评估体系
@@ -3229,7 +3252,7 @@ class GateResult:
 | **启发式指标占比高** | 高 | 多个维度（理解度、协作、效率）依赖启发式规则而非真实测量，可能给出虚高分数 |
 | **LLM Judge 一致性不稳定** | 高 | LLM 评估器本身有随机性，相同输入可能给出不同分数，缺乏 Kappa/Fleiss 等一致性度量 |
 | **Gold 数据集规模小** | 中 | 仅 21 条标准用例，统计显著性不足，容易过拟合 |
-| **缺乏端到端基准对比** | 中 | 没有与业界标准 benchmark（如 GAIA 官方数据集）的定量对比 |
+| **缺乏端到端基准对比** | 中 | Single-agent vs Multi-agent 基线对比、`pass^k` 一致性评估与 LLM-as-Judge Cohen's κ 校准尚未运行（计划于 2026-12-08 执行）；尚未与 GAIA 官方数据集定量对比 |
 | **效率指标粗糙** | 中 | token_efficiency 用 output_size / tokens 计算，不能真实反映 token 价值 |
 | **协作指标依赖 trace 完整性** | 中 | 如果 trace 记录不完整，协作指标会系统性偏低 |
 | **权重固定不可调** | 低 | 综合评分权重硬编码，无法根据不同场景动态调整 |
@@ -3276,6 +3299,8 @@ Phase 7 交付（口径：抽象层收口）。Gateway 的正式承诺收敛为�
 - 该缺口已登记于 docs/KNOWN_ISSUES.md（KI-001）
 
 > **现状注记 2026-09-03**：上述为 Phase 7 验收时点口径；当前实况——调度库层实现与单元测试完整，但生产入口未挂载（src/ 中从未实例化 `CronManager`、`server.py` 启动流程不含调度器），见 KNOWN_ISSUES KI-001。本节即为该现状的架构侧权威描述处。
+
+> **现状注记 2026-12-06**：复核确认 `KI-001` 仍为**未修复**状态，生产环境尚无可用定时触发入口。
 
 <a id="section-12-3"></a>
 ## 12.3 CLI 辅助（cli/）

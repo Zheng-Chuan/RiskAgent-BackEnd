@@ -4,6 +4,36 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-06: KI-002..013 缺陷修复、Harness 运行时加固与 k3s/ghcr.io CI 落地（commits `b0bc49e` / `1ef8291` / `15e9ccf` / `d801f79` / `1f75955`）
+
+### Fixed
+
+- 缺陷批量修复（commit `b0bc49e`）：
+  - `KI-002`：新增 `skills/skill_embedding.py`（`SkillEmbeddingClient`，远程失败时降级为 `knowledge/chroma_store.py` `embed_text_dense` `blake2b` 确定性稠密向量），并在 `ProactiveBackEndWorkflow` 中向 `SkillStore` 注入持久化 `ChromaVectorStore(persist_dir=...)`。
+  - `KI-003` & `KI-004`：`perception/remediation.py` 的 `_execute_low_risk_action()` 路由至 `tool_executor.execute_agent_command()` 以 `action_mode="governed_advisory"` 出具真实 receipt 与真实 `success`（容器重启类外部工具未新增）；`_try_create_skill()` 接入反投毒安全门禁并支持可选 `SkillStore` / `PersistenceBackend` 落盘。
+  - `KI-005`..`KI-010`、`KI-012`、`KI-013`：修复 `get_llm_embedding_base_url()` 回退硅基流动默认地址、`docker-compose.yml` 补全 12 个环境变量透传与 `006_add_skill_summary_column.sql` 挂载、K8s `configmap.yaml`/`values.yaml` 补全成本单价与 `sql/05_add_skill_summary_column.sql`、`requirements.txt` 显式声明 `aiohttp`/`starlette`、`tool_executor.py` 导入 `Optional`、`TokenTracker.summary()` 与 `CostCircuitBreaker` 拆分独立 `5min`/`1h`/`24h` 窗口、移除 Grafana 明文默认口令并在 `secrets.yaml` 启用强制校验。
+- CI 与 K8s 收尾修复：
+  - `1ef8291`：`pytest.ini` 设置 `asyncio_default_fixture_loop_scope = function`。
+  - `15e9ccf`：`.github/workflows/ci.yml` 增加 `services: redis:7-alpine` 与 CI 环境变量；`pytest.ini` 过滤 Starlette `httpx` deprecation warning。
+  - `d801f79`：`tests/unit/test_redis_perception_p3.py` 连接数断言允许 `±2` 容差。
+  - `1f75955`：`deploy/k8s/templates/mcp-server-deployment.yaml` 为容器镜像显式接线 `imagePullPolicy`。
+
+### Added
+
+- Harness 运行时安全与隔离能力（commit `b0bc49e`）：
+  - `WorkerContext` & `worker_budget`（`node_executors.py`）：`delegate` 节点按直接父节点输出与预算隔离上下文。
+  - `orchestration/watchdog.py`：步级超时兜底、最大图步数上限（`TaskGraphExecutor`）、`ToolCallWatchdog` 重复调用熔断。
+  - 副作用工具确定性 `idempotency_key` 与有界 TTL 重放缓存 `_IdempotencyCache`（`tool_executor.py`）。
+  - `governance/prompt_guard.py`：`<untrusted_data>` 标签隔离与 `tag_untrusted_payload()` 防间接提示注入。
+  - `skills/skill_safety.py`：反投毒安全门禁，接入 `SkillProposer` 与 `SkillStore`。
+- K8s / CI 物料（commit `b0bc49e`）：新增 `deploy/k8s/values-k3s.yaml`、`deploy/k8s/templates/chroma-local-pvc.yaml`，更新 `.github/workflows/ci.yml` 为 `Unit Tests` + `Build & Push Image (ghcr.io)`。
+
+### Verification & Open Gaps
+
+- 测试与 CI：commit `b0bc49e` 后本地单元测试 `902 passed in 214.93s`；GitHub Actions `Unit Tests` 与 `Build & Push Image (ghcr.io)` 全绿。
+- k3s 生产部署实况（`volc-ecs`，`risk-agent` namespace）：因 ECS 拉取 `ghcr.io` CDN 限速约 17.9 KB/s（`ghcr.m.daocloud.io` 403），实际采用 ECS 本机构建 `linux/amd64` 镜像导入 `k3s containerd`（`IfNotPresent`）。已验证 MySQL 种子数据（`24` positions / `7` alerts）、持久化 Chroma（`chroma_enabled=True persist_dir_exists=True`）及 `GET /`、`GET /api/agents`、`POST /api/tasks`、`GET /api/stream` HTTP 200。
+- 仍存在缺口：`KI-001`（`CronManager` 生产入口未挂载）与 `KI-011`（评测证据未入库）仍未修复；k3s `main.py` 常驻 `proactive_monitors` 周期性 LLM 循环消耗较高且偶现 `completion=256` `BAD_LLM_OUTPUT` 回退；Single-agent vs Multi-agent 基线、`pass^k` 及 LLM-as-Judge Cohen's κ 校准计划于 2026-12-08 运行。
+
 ## 2026-09-04: 文档体系结构改进（单一事实源+引用约定）（commit 6a3f509；回填 commit 76e1e9d；评审收尾 commit ffae479）
 
 ### Changed

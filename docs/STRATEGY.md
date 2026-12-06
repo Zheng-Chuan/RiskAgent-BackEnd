@@ -183,7 +183,7 @@ A: 从 Phase 0 到 Phase 14 的渐进路径（截至 2026-08-08，Phase 11 实�
 ```
 Phase 0-9 [已完成] → 真实执行闭环 + 统一记忆 + 事件驱动 + HITL审批 + 评测体系 + Skill自创 + 记忆永久化 + 调度网关 + 提示词优化 + 证据优先收口（调度网关：库层已实现、生产未挂载，见 KI-001）
     |
-Phase 10 [已完成 2026-08-03] → 5min 主动监控全链路完成（感知→升级→告警→LLM处置→Trace completed）（处置为规则判定+日志建议，容器重启/缓存清理工具未落地，见 KI-003）
+Phase 10 [已完成 2026-08-03] → 5min 主动监控全链路完成（感知→升级→告警→LLM处置→Trace completed）（KI-003/KI-004 已于 2026-12-06 修复：`governed_advisory` 经 `tool_executor` 出具 receipt 并支持 Skill 落盘，容器重启类外部工具仍未新增）
     |  常驻感知守护进程 + 真实数据源接入 + 预过滤层 + K8s 适配
     |  HITL_AUTO_APPROVE 自动审批替代 ask_human，消除全链路阻塞
     |
@@ -194,14 +194,14 @@ Phase 12 [已完成 2026-08-07] → BDI 信念去重与意图幂等性修复（R
 Phase 13 [已完成 2026-08-07] → REST BFF 浏览器闭环（9 项验收全部通过 + 5/5 前端联调通过）
     |  7 个 BFF 端点 + SSE 实时推送 + 脱敏机制 + nginx 反向代理
     |
-Phase 14 [已完成 2026-08-07] → LLM 成本模型（4 个 Checkpoint，三级熔断器 5min/1h/24h（5min 为档位标签，实际共用 1h 窗口，见 KI-012））
+Phase 14 [已完成 2026-08-07] → LLM 成本模型（4 个 Checkpoint，三级熔断器 5min/1h/24h；KI-012 已于 2026-12-06 修复为各自独立窗口）
     |  by_agent_stage 维度统计，成本预估表（5min/1h/24h/7d）
     |  集成 ProactiveBudget，新增 /api/llm/cost-model 端点
     |
 Phase 11 [Implemented 2026-08-08] → Skill 语义检索升级全部完成（RFC-005 Implemented）
     |  6 项需求全部实施：Chroma 向量库 + 远程 Embedding + Summary + Hybrid 检索 + Query Rewriting + skill_view 工具
     |  158/158 Skill 专项测试通过，K8s 部署验证通过（Helm revision 18）
-    |  已知限制：Chroma 向量通道生产未启用，实际为 SemanticIndexer + BM25（见 KI-002）。当前 Chat 网关为 DeepSeek 官方 API（deepseek-v4-flash），Embedding 为硅基流动（BAAI/bge-m3）（网关与定价详情见 ARCHITECTURE §10.2 / .env.example）；LLM 层内置重试机制（UPSTREAM_UNAVAILABLE/TIMEOUT/BAD_STATUS 自动重试），无多供应商 Fallback 切换
+    |  现状（2026-12-06）：KI-002 已修复（主链已注入持久化 Chroma + `blake2b` 本地稠密向量降级，见 ARCHITECTURE §6.3）。当前 Chat 网关为 DeepSeek 官方 API（deepseek-v4-flash），Embedding 为硅基流动（BAAI/bge-m3）（网关与定价详情见 ARCHITECTURE §10.2 / .env.example）；LLM 层内置重试机制（UPSTREAM_UNAVAILABLE/TIMEOUT/BAD_STATUS 自动重试），无多供应商 Fallback 切换
 ```
 
 > 注：上述排序按实际完成日期，非 Phase 编号顺序（Phase 11 于 2026-08-08 最后完成，排在 Phase 14 之后）。

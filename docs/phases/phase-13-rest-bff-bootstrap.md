@@ -343,3 +343,5 @@ text/event-stream
 - [PRD](../PRD.md)
 - [ARCHITECTURE](../ARCHITECTURE.md)
 - [ADR-005 run_trace.v2](../decisions/ADR-005-run-trace-v2.md)
+
+> **现状注记 2026-12-06**：原文为 Phase 13 验收时点口径；当前 k3s 生产部署实况见 [ARCHITECTURE.md §9.5 / §9.6](../ARCHITECTURE.md#section-9-5) 与 [deploy/k8s/README.md](../../deploy/k8s/README.md)（已在 `volc-ecs` `risk-agent` namespace 完成 Traefik Ingress + `risk-agent-ratelimit` + `risk-agent-basicauth` + FrontEnd Nginx Bearer 代理联调，验证 `GET /`、`GET /api/agents`、`POST /api/tasks`、`GET /api/stream` 返回 HTTP 200；联调测试任务 `1796536761-e244cfb9-run` 在 `HITL_AUTO_APPROVE=false`/队列繁忙下保持 `status=running`、`step_1..step_5=pending`）。
