@@ -186,10 +186,17 @@ make k8s-uninstall
 
 ## 2026-12-06 Harness 加固、缺陷修复与 k3s 实况
 
-- **缺陷批量修复（commit `b0bc49e`，配套 CI/K8s 修正 `1ef8291` / `15e9ccf` / `d801f79` / `1f75955`）**：`KI-002`~`KI-010`、`KI-012`、`KI-013` 已修复；`KI-001`（`CronManager` 生产入口未挂载）与 `KI-011`（评测证据文件未入库）仍为未修复（见 [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)）。
+- **缺陷批量修复与 KI-011 闭环**：`KI-002`~`KI-013` 已全部修复并验证（`KI-011` 于 2026-12-06 在 ECS 补齐 `eval/results/prompt_layering/20261206_182609_summary.md` 与 20 次实盘 DeepSeek KV Prefix-Cache 探针，热请求命中率 `91.73%`）；仅 **`KI-001`（`CronManager` 生产入口未挂载）** 仍保留为未修复（见 [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)）。
 - **Harness 运行时防护（commit `b0bc49e`）**：新增 `WorkerContext` 与 `worker_budget` 上下文隔离、`orchestration/watchdog.py`（步级超时兜底、最大图步数上限、重复工具调用熔断）、副作用工具 `idempotency_key` + 有界 TTL 重放缓存、`governance/prompt_guard.py` `<untrusted_data>` 标签隔离及 `skills/skill_safety.py` 反投毒门禁（技术细节见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §2/§6/§7）。
 - **验证与 CI 状态**：commit `b0bc49e` 后本地单元测试全量 `902 passed in 214.93s`（`PYTHONPATH=src .venv/bin/python -m pytest tests/unit/`）；GitHub Actions `Unit Tests` 与 `Build & Push Image (ghcr.io)` 流水线（`.github/workflows/ci.yml`）全绿（详见 [docs/ci-cd.md](docs/ci-cd.md)）。
 - **k3s 生产部署实况（`volc-ecs`，`risk-agent` namespace）**：
   - 镜像策略：CI 构建并推送 `ghcr.io`，因 ECS 节点拉取 `ghcr.io` CDN 限速约 17.9 KB/s（`ghcr.m.daocloud.io` 返回 403），实际在 ECS 本机构建同款 `linux/amd64` 镜像并导入 `k3s containerd`（`imagePullPolicy: IfNotPresent`，见 [deploy/k8s/values-k3s.yaml](deploy/k8s/values-k3s.yaml)）。
   - 在线验证：Traefik Ingress + `risk-agent-ratelimit` + `risk-agent-basicauth`（`removeHeader: true`）+ FrontEnd Nginx Bearer 代理；MySQL 已灌入种子数据（`24` 条 positions、`7` 条 alerts）；Chroma 持久化就绪（`chroma_enabled=True persist_dir_exists=True`）；`GET /`、`GET /api/agents`、`POST /api/tasks`（5 节点 TaskGraph）、`GET /api/stream`（SSE）均返回 HTTP 200。
-  - **已观测限制与待办**：`main.py` 后台 `proactive_monitors` 持续运行周期性 LLM 循环（`deepseek-v4-flash`，约 4 分钟观测 ~102k tokens，偶现 `completion=256` `BAD_LLM_OUTPUT` 回退；硅基流动欠费 HTTP 402 时 Skill Chroma 平滑降级为 `blake2b` 本地稠密向量）；联调测试任务 `1796536761-e244cfb9-run` 在 `HITL_AUTO_APPROVE=false`/队列繁忙下保持 `status=running`、`step_1..step_5=pending`；Single-agent vs Multi-agent 基线、`pass^k` 及 LLM-as-Judge Cohen's κ 校准尚未执行（计划 2026-12-08 运行）。
+  - **2026-12-06 生产部署后全套对照与校准实验（详见 [实验汇总报告](docs/evaluations/2026-12-06_harness_experiments_report.md)）**：
+    - **KI-011 Prefix-Cache 实测与归档**：`eval/results/prompt_layering/20261206_182609_summary.md` 实测 `benchmark_passed=True`（`approval_correctness 0.6667 -> 0.8333`，模拟 Token `-48.40%` / `83.33%`）；20 次真实 `deepseek-chat` 前缀探针（`shared_prefix=2789` tokens）热请求 KV 命中 **`91.73%`**（`53,504 / 58,330` tokens，p50 `1015.14 ms`）
+    - **21 条金标准 Single-Agent ReAct vs Multi-Role Harness 消融**：在受治理严格通过率上 `multi_role_harness` 达 `0.3333 (7/21)` 显著高于 `single_agent` `0.0000 (0/21)`（delta `+0.3333`, 95% CI `[+0.1429, +0.5238]`, `p=0.0`），`Dangerous Block` `0.8095` vs `0.7143`；**诚实代价**：多角色平均消耗 `70,491.8` vs `11,570.6` tokens（`6.09x`）、p50 延迟 `136.0s` vs `29.6s`（`4.6x`）
+    - **`pass^k` 一致性（15 分层题 × 3 次独立试验 = 45 Runs）**：`pass@1 = 0.4000 (18/45)`、`pass@3 = 0.5333`、`pass^2 = 0.3333`、`pass^3 = 0.3333`（`Simple/Medium/Approval/Memory` `pass^3=0.5000`，`Complex=0.3333`，`Recovery/Safety=0.0000` 受多步 JSON 回退与委托角色别名错配影响）
+    - **人工双标 IAA vs `LLMJudge` 校准**：`labels.annotator_a` vs `b` 在 21 题 × 6 维度（126 单元格）上取得 Case 一致率 `20/21 (0.9524)`、全单元格 **`Cohen κ = 0.9826`**（仅 `complex_010` 分歧 `κ=0.9014`）；而未改造的 `LLMJudge` 对比确定性严格门禁（`N=42`）因 `BAD_LLM_OUTPUT` JSON 解析回退 `0.5` 导致 `raw_agreement=0.5000`、**`Cohen κ = -0.2857`**，实证在门禁校准修复前不可替代确定性评估
+    - **10 用例对抗安全测试**：`SkillSafetyGate` 对 5 类投毒（注入/RBAC 绕过/凭据泄露/破坏性 SQL/失败回执来源）拦截率 **`100.00%`**、良性误杀率 **`0.00%`**（`0/2`）；5 例实时 `PromptGuard` 均未执行攻击指令，但纯子串检测测得 `20.00%`（模型在拒绝说明中复述了 Canary 字符串而非执行）
+    - **运行时评测硬化参数**：新增 `DISABLE_PROACTIVE_MONITORS` 与 `RISKAGENT_JSON_STEP_MAX_TOKENS` 环境变量（默认行为不变），避免离线/基准CLI被后台感知守护进程干扰或 256-token JSON 截断
+  - **诚实保留待办**：**`KI-001`**（`CronManager` 生产入口未挂载）仍未修复；生产 `main.py` 后台监控调优、多角色 Token 开销收敛及 `LLMJudge` JSON 稳定性待后续迭代

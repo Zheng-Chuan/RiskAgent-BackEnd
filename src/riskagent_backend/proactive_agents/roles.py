@@ -39,6 +39,18 @@ from riskagent_backend.prompts.agent_prompts import (
 logger = logging.getLogger(__name__)
 
 
+def _effective_role_max_tokens(default_tokens: int) -> int:
+    raw = os.getenv("RISKAGENT_JSON_STEP_MAX_TOKENS", "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val > 0:
+                return max(default_tokens, val)
+        except ValueError:
+            pass
+    return default_tokens
+
+
 class ProactiveIntentAgent(BaseProactiveAgent):
     """
     主动意图识别 Agent.
@@ -372,7 +384,7 @@ class ProactiveCriticAgent(BaseProactiveAgent):
                 "final_output": final_output or {},
                 "phase": phase,
             },
-            max_tokens=512,
+            max_tokens=_effective_role_max_tokens(512),
             max_steps=4,
         )
 
@@ -485,7 +497,7 @@ Generate JSON with:
                 "suggested_fixes": [],
                 "evidence": {"reviewed_plan": True},
             },
-            max_tokens=512,
+            max_tokens=_effective_role_max_tokens(512),
         )
         
         output = normalize_critic_review(result.output if isinstance(result.output, dict) else {})
@@ -580,7 +592,7 @@ class ProactiveSystemEngineerAgent(BaseProactiveAgent):
         return await self.run_with_react(
             task=task,
             context=context,
-            max_tokens=512,
+            max_tokens=_effective_role_max_tokens(512),
             max_steps=4,
         )
 
@@ -623,7 +635,7 @@ Generate JSON with:
                 "findings": {},
                 "recommendations": [],
             },
-            max_tokens=512,
+            max_tokens=_effective_role_max_tokens(512),
         )
         
         output = normalize_system_engineer_output(result.output if isinstance(result.output, dict) else {})
@@ -715,7 +727,7 @@ class ProactiveRiskAnalystAgent(BaseProactiveAgent):
         return await self.run_with_react(
             task=task,
             context=context,
-            max_tokens=512,
+            max_tokens=_effective_role_max_tokens(512),
             max_steps=4,
         )
 
@@ -753,7 +765,7 @@ Generate JSON with:
                 "confidence": 0.7,
                 "evidence": {"fields": ["task"]},
             },
-            max_tokens=512,
+            max_tokens=_effective_role_max_tokens(512),
         )
         
         output = normalize_risk_analyst_output(result.output if isinstance(result.output, dict) else {})

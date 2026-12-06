@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import logging
 import time
 from typing import Any, Optional
@@ -131,6 +132,9 @@ class ProactiveBackEndWorkflow:
     async def start_agents(self) -> None:
         """启动所有 Agent 的后台监控."""
         if self._agents_started:
+            return
+        if os.getenv("DISABLE_PROACTIVE_MONITORS", "").strip().lower() in {"1", "true", "yes"}:
+            self._agents_started = True
             return
         
         await asyncio.gather(

@@ -9,7 +9,7 @@
 - **登记范围**：仅收录经源码/配置逐条核实、可复现证据的缺陷。
 - **修复策略**：本批缺陷的代码修复由项目维护者后续自行处理；本文件仅负责如实登记，不代改代码逻辑。
 - **发现轮次**：KI-001~012 共 12 条于 **2026-09-03 第三轮文档诚实性审计**中核实登记；KI-013 于 **2026-09-04 影响面评审**新增。
-- **状态口径**：本批次已于 **2026-12-06** 修复 `KI-002`~`KI-010`、`KI-012`、`KI-013`（主修复 commit `b0bc49e`，配套 CI/部署修正 commit `1ef8291`、`15e9ccf`、`d801f79`、`1f75955`）；`KI-001` 与 `KI-011` 仍为**未修复**。
+- **状态口径**：本批次已于 **2026-12-06** 修复 `KI-002`~`KI-013`（其中 `KI-002`~`KI-010`、`KI-012`、`KI-013` 于 commit `b0bc49e` 及其 CI/部署收尾完成，`KI-011` 于同日云端复现并归档评测报告与真实 DeepSeek Prefix-Cache 探针闭合）；`KI-001`（`CronManager` 生产入口未挂载）仍为**未修复**。
 
 ---
 
@@ -27,7 +27,7 @@
 | [KI-008](#ki-008) | Medium | requirements.txt 缺显式依赖（aiohttp / starlette） | 已修复（commit `b0bc49e`，2026-12-06；配套 CI 过滤与环境于 `1ef8291`/`15e9ccf`/`d801f79` 收口） |
 | [KI-009](#ki-009) | Low | 迁移脚本 006 无执行通道 | 已修复（commit `b0bc49e`，2026-12-06） |
 | [KI-010](#ki-010) | Low | tool_executor.py Optional 未导入（惰性注解掩盖） | 已修复（commit `b0bc49e`，2026-12-06） |
-| [KI-011](#ki-011) | Low | 评测证据文件未入库（实测数字不可复核） | 未修复 |
+| [KI-011](#ki-011) | Low | 评测证据文件未入库（实测数字不可复核） | 已修复（2026-12-06：已复现归档 `eval/results/prompt_layering/20261206_182609_summary.md` 与 `docs/evaluations/2026-12-06_harness_experiments_report.md`） |
 | [KI-012](#ki-012) | Medium | 成本熔断 5min 档位与数据窗口错配 | 已修复（commit `b0bc49e`，2026-12-06） |
 | [KI-013](#ki-013) | Medium | Grafana 管理员明文默认口令未强制覆盖（可原样进生产） | 已修复（commit `b0bc49e`，2026-12-06） |
 
@@ -364,7 +364,7 @@ python -c "import typing; from riskagent_backend.orchestration.tool_executor imp
 ## KI-011 · 评测证据文件未入库（实测数字不可复核）
 
 - **严重度**：Low
-- **状态**：未修复
+- **状态**：已修复（2026-12-06：已在 ECS 对接实盘 `deepseek-chat` + 集群 MySQL/Redis 重跑 [one-shot 基准](../eval/results/prompt_layering/20261206_182609_summary.md) 并入库 `eval/results/prompt_layering/`，实证质量 `benchmark_passed=True`、`approval_correctness 0.6667 -> 0.8333` 及确定性构造模拟 `token_total 2506 -> 1293 (+48.40%)`、`cache_hit_rate=0.8333`；同步完成 [20 次 DeepSeek API 真实 Prefix-Cache KV 探针](../docs/evaluations/2026-12-06_harness_experiments_report.md)，热请求累计 `53,504 / 58,330` tokens 命中 **`91.73%`**。下方“现象与证据”保留 2026-09-03 历史审计原貌作为留档。）
 - **发现轮次**：2026-09-03 第三轮审计
 
 ### 现象与证据

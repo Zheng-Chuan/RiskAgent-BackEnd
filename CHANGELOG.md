@@ -4,6 +4,18 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-06 (Round 2): KI-011 闭环、Single vs Multi 消融、pass^k、IAA/Judge 校准与对抗安全实测
+
+### Fixed / Closed
+
+- **`KI-011` 闭环**：在 ECS 复现重跑 `eval/scripts/run_prompt_layering_benchmark.py`（归档至 `eval/results/prompt_layering/20261206_182609_summary.md`，`benchmark_passed=True`，`approval_correctness 0.6667 -> 0.8333`，确定性构造模拟 Token 降幅 `+48.40%`、`cache_hit_rate=0.8333`）并实测 20 次 `deepseek-chat` API KV Prefix-Cache（`shared_prefix=2789` tokens，热请求命中率 **`91.73%`**）；`KI-001` 仍保持未修复。
+
+### Added
+
+- 新增 `eval/scripts/run_harness_experiments.py` 与离线确定性单测 `tests/unit/test_harness_experiments_metrics.py`。
+- 为 CLI 评测路径增加可选环境开关 `DISABLE_PROACTIVE_MONITORS`（`proactive_workflow.py`）与 `RISKAGENT_JSON_STEP_MAX_TOKENS`（`proactive_agents/{base,roles}.py`），默认值保持与原生产及单元测试 100% 兼容。
+- 入库实测报告 [docs/evaluations/2026-12-06_harness_experiments_report.md](docs/evaluations/2026-12-06_harness_experiments_report.md)（含 21 Gold `Single-Agent` `0.0000` vs `Multi-Role` `0.3333` strict pass 消融、`15×3 pass^k` (`pass@1=0.4000`, `pass^3=0.3333`)、人工双标 IAA `κ=0.9826` vs `LLMJudge κ=-0.2857` 负向校准发现、5 `PromptGuard` + 5 `SkillSafetyGate` (`100%` 拦截/`0%` 误杀) 对抗测试）。
+
 ## 2026-12-06: KI-002..013 缺陷修复、Harness 运行时加固与 k3s/ghcr.io CI 落地（commits `b0bc49e` / `1ef8291` / `15e9ccf` / `d801f79` / `1f75955`）
 
 ### Fixed

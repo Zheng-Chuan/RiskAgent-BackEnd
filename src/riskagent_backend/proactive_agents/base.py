@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from contextvars import ContextVar
 import logging
 import time
@@ -92,6 +93,19 @@ logger = logging.getLogger(__name__)
 _CURRENT_RUN_SCRATCH: ContextVar[dict[str, Any] | None] = ContextVar(
     "_CURRENT_RUN_SCRATCH", default=None
 )
+
+
+
+def _effective_step_max_tokens(default_tokens: int) -> int:
+    raw = os.getenv("RISKAGENT_JSON_STEP_MAX_TOKENS", "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val > 0:
+                return max(default_tokens, val)
+        except ValueError:
+            pass
+    return default_tokens
 
 
 class BaseProactiveAgent:
@@ -1016,7 +1030,7 @@ class BaseProactiveAgent:
         result = await self._base_agent.ask_json(
             user_prompt=prompt,
             fallback={"sources": [], "data": {}},
-            max_tokens=256,
+            max_tokens=_effective_step_max_tokens(256),
             stage="evidence",
         )
         latency_ms = int((time.time() - start_time) * 1000)
@@ -1053,7 +1067,7 @@ class BaseProactiveAgent:
         result = await self._base_agent.ask_json(
             user_prompt=prompt,
             fallback={"action_type": "finalize", "action": {"answer": "任务已完成"}},
-            max_tokens=256,
+            max_tokens=_effective_step_max_tokens(256),
             stage="action",
         )
         latency_ms = int((time.time() - start_time) * 1000)
