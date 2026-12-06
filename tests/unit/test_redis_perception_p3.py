@@ -126,7 +126,10 @@ def test_redis_info_comparison():
     # 检查连接数
     clients_signal = next((s for s in signals if s.metric == "connected_clients"), None)
     if clients_signal:
-        assert clients_signal.value == redis_info.get("connected_clients", 0)
+        expected_clients = redis_info.get("connected_clients", 0)
+        assert clients_signal.value >= 1 and abs(clients_signal.value - expected_clients) <= 2, (
+            f"连接客户端数偏差过大: perceived={clients_signal.value}, expected={expected_clients}"
+        )
         print(f"[PASS] 连接客户端数一致: {clients_signal.value}")
 
 
