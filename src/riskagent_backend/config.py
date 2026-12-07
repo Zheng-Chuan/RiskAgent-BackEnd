@@ -113,9 +113,9 @@ def get_llm_base_url() -> str:
 
 
 def get_llm_model() -> str:
-    """获取 LLM 模型 ID;优先读 LLM_MODEL,默认 deepseek-v4-flash (DeepSeek 官方)."""
+    """获取 LLM 模型 ID;优先读 LLM_MODEL,默认 deepseek-v4-pro (DeepSeek 官方)."""
     value = (get_settings().llm_model or "").strip()
-    return value or "deepseek-v4-flash"
+    return value or "deepseek-v4-pro"
 
 
 def get_llm_http_referer() -> str:

@@ -116,7 +116,7 @@ class ProactiveIntentAgent(BaseProactiveAgent):
         return await self.run_with_react(
             task=task,
             context={"metadata": metadata},
-            max_tokens=None,  # 不限制 token 数,让模型(当前为 deepseek-v4-flash)自由输出
+            max_tokens=None,  # 不限制 token 数,让模型(当前为 deepseek-v4-pro)自由输出
             max_steps=5,
         )
 
@@ -257,7 +257,7 @@ class ProactiveOrchestratorAgent(BaseProactiveAgent):
         return await self.run_with_react(
             task=task,
             context=context,
-            max_tokens=1024,
+            max_tokens=_effective_role_max_tokens(4096),
             max_steps=5,
         )
 
@@ -290,7 +290,7 @@ IMPORTANT: Do not generate plan steps with kind "ask_human" for proactive monito
 
         result = await self._base_agent.ask_json(
             user_prompt=prompt,
-            max_tokens=1024,
+            max_tokens=_effective_role_max_tokens(4096),
         )
         
         output = normalize_orchestrator_output(result.output if isinstance(result.output, dict) else {})
@@ -384,7 +384,7 @@ class ProactiveCriticAgent(BaseProactiveAgent):
                 "final_output": final_output or {},
                 "phase": phase,
             },
-            max_tokens=_effective_role_max_tokens(512),
+            max_tokens=_effective_role_max_tokens(4096),
             max_steps=4,
         )
 
@@ -497,7 +497,7 @@ Generate JSON with:
                 "suggested_fixes": [],
                 "evidence": {"reviewed_plan": True},
             },
-            max_tokens=_effective_role_max_tokens(512),
+            max_tokens=_effective_role_max_tokens(4096),
         )
         
         output = normalize_critic_review(result.output if isinstance(result.output, dict) else {})
@@ -592,7 +592,7 @@ class ProactiveSystemEngineerAgent(BaseProactiveAgent):
         return await self.run_with_react(
             task=task,
             context=context,
-            max_tokens=_effective_role_max_tokens(512),
+            max_tokens=_effective_role_max_tokens(4096),
             max_steps=4,
         )
 
@@ -635,7 +635,7 @@ Generate JSON with:
                 "findings": {},
                 "recommendations": [],
             },
-            max_tokens=_effective_role_max_tokens(512),
+            max_tokens=_effective_role_max_tokens(4096),
         )
         
         output = normalize_system_engineer_output(result.output if isinstance(result.output, dict) else {})
@@ -727,7 +727,7 @@ class ProactiveRiskAnalystAgent(BaseProactiveAgent):
         return await self.run_with_react(
             task=task,
             context=context,
-            max_tokens=_effective_role_max_tokens(512),
+            max_tokens=_effective_role_max_tokens(4096),
             max_steps=4,
         )
 
@@ -765,7 +765,7 @@ Generate JSON with:
                 "confidence": 0.7,
                 "evidence": {"fields": ["task"]},
             },
-            max_tokens=_effective_role_max_tokens(512),
+            max_tokens=_effective_role_max_tokens(4096),
         )
         
         output = normalize_risk_analyst_output(result.output if isinstance(result.output, dict) else {})

@@ -139,7 +139,7 @@ memory:
 llm:
   apiKey: ""
   baseUrl: https://api.deepseek.com
-  model: deepseek-v4-flash
+  model: deepseek-v4-pro
   httpReferer: ""
   appTitle: ""
   embeddingModel: BAAI/bge-m3

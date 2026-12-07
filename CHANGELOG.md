@@ -4,6 +4,19 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/).
 
+## 2026-12-07: 主链路与 k3s 生产模型升级至 `deepseek-v4-pro`（含思考 token 预算放宽）
+
+### Changed
+
+- 默认模型与部署模板（`config.py`、`config_pydantic.py`、`.env.example`、`docker-compose.yml`、`deploy/k8s/values*.yaml`、`deploy/k8s/templates/configmap.yaml`）由 `deepseek-v4-flash` 切换为 DeepSeek 官方旗舰 **`deepseek-v4-pro`**。
+- `server.py` `/api/llm/cost-model` 改为按 `get_llm_model()` 动态查询 `PRICING_TABLE`，并在 `cost_model.py` 补全 `deepseek-chat` 条目与最新文档注记。
+- 为适配 `deepseek-v4-pro` 原生推理 token（实测需 900–3500+ completion tokens 才不截断），将 `proactive_agents/base.py`、`proactive_agents/roles.py`、`orchestration/node_executors.py`、`agents/base.py` 默认 `max_tokens` 放宽至 `4096`（`skill_proposer`/`skill_injector` 放宽至 `2048`，保留 `worker_budget` 与治理预估兼容）。
+
+### Verified
+
+- CI 环境全量单测 `PYTHONPATH=src python -m pytest tests/unit/ -q` 通过（**`906 passed in 180.42s`**）。
+- `volc-ecs` `k3s`（`riskagent` Helm revision 2）实测 `/api/llm/cost-model` 200、`POST /api/tasks` 202（生成 `query_positions_by_trader` 2 步计划）、`/api/llm/usage` 记录 `72` 次 `deepseek-v4-pro` 调用（`277,735` tokens）、日志无 `BAD_LLM_OUTPUT` 截断；**诚实边界**：`proactive_monitors` 并发触发 `CostCircuitBreaker` (`5min`) 且任务 `>5 min` 未完成；`2026-12-06` 及更早历史评测报告保持原模型归因不回改。
+
 ## 2026-12-06 (Round 2): KI-011 闭环、Single vs Multi 消融、pass^k、IAA/Judge 校准与对抗安全实测
 
 ### Fixed / Closed

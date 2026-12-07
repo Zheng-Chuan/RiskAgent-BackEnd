@@ -64,7 +64,7 @@ ingress:
 
 llm:
   baseUrl: https://api.deepseek.com
-  model: deepseek-v4-flash
+  model: deepseek-v4-pro
   embeddingModel: BAAI/bge-m3
   embeddingBaseUrl: https://api.siliconflow.cn/v1
 

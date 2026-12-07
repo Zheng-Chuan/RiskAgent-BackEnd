@@ -431,7 +431,7 @@ class SkillInjector:
                 {"role": "user", "content": prompt},
             ],
             temperature=0.0,
-            max_tokens=64,
+            max_tokens=2048,
             use_cache=False,
             agent_name="skill_injector",
             stage="query_rewrite",

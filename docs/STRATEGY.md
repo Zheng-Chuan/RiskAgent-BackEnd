@@ -201,7 +201,7 @@ Phase 14 [已完成 2026-08-07] → LLM 成本模型（4 个 Checkpoint，三级
 Phase 11 [Implemented 2026-08-08] → Skill 语义检索升级全部完成（RFC-005 Implemented）
     |  6 项需求全部实施：Chroma 向量库 + 远程 Embedding + Summary + Hybrid 检索 + Query Rewriting + skill_view 工具
     |  158/158 Skill 专项测试通过，K8s 部署验证通过（Helm revision 18）
-    |  现状（2026-12-06）：KI-002 已修复（主链已注入持久化 Chroma + `blake2b` 本地稠密向量降级，见 ARCHITECTURE §6.3）。当前 Chat 网关为 DeepSeek 官方 API（deepseek-v4-flash），Embedding 为硅基流动（BAAI/bge-m3）（网关与定价详情见 ARCHITECTURE §10.2 / .env.example）；LLM 层内置重试机制（UPSTREAM_UNAVAILABLE/TIMEOUT/BAD_STATUS 自动重试），无多供应商 Fallback 切换
+    |  现状（2026-12-06）：KI-002 已修复（主链已注入持久化 Chroma + `blake2b` 本地稠密向量降级，见 ARCHITECTURE §6.3）。当前 Chat 网关为 DeepSeek 官方 API（`2026-12-07` 起默认为 `deepseek-v4-pro`），Embedding 为硅基流动（`BAAI/bge-m3`）（网关与定价详情见 ARCHITECTURE §10.2 / .env.example）；LLM 层内置重试机制（UPSTREAM_UNAVAILABLE/TIMEOUT/BAD_STATUS 自动重试），无多供应商 Fallback 切换
 ```
 
 > 注：上述排序按实际完成日期，非 Phase 编号顺序（Phase 11 于 2026-08-08 最后完成，排在 Phase 14 之后）。
@@ -220,7 +220,7 @@ A: 多 Agent 架构在实际运营中具备成本优势：
 | 错误恢复 | 失败即重跑全流程 | 需人工干预 | step 级重试 + 局部 replan |
 | 长期趋势 | 成本随复杂度线性增长 | 维护成本指数增长 | Skill 复用减少重复推理，成本递减 |
 
-关键优势：Skill 复用减少 30%+ 重复推理；提示词缓存分层实测显著降低 token 消耗、远超 20% 目标（实测数据见 [CHANGELOG 2026-07-09「Phase 9 收口」P0-3 小节](../CHANGELOG.md#phase-9-收口---2026-07-09)；证据文件未入库、不可复核，见 KI-011）；按角色选模型（如简单路由用轻量模型，复杂推理用推理增强模型）综合成本更优。当前 Chat 网关为 DeepSeek 官方 API、Embedding 走硅基流动（网关与定价详情见 ARCHITECTURE §10.2 / .env.example；deepseek-v4-flash 为 config_pydantic.py 代码默认值，深度思考模式由 llm_client.py `"thinking": {"type": "enabled"}` 显式开启，历史参数 enable_thinking 被官方 API 忽略）。生产部署时应根据实际需求选择模型。
+关键优势：Skill 复用减少 30%+ 重复推理；提示词缓存分层实测显著降低 token 消耗、远超 20% 目标（实测数据见 [CHANGELOG 2026-07-09「Phase 9 收口」P0-3 小节](../CHANGELOG.md#phase-9-收口---2026-07-09)；证据文件未入库、不可复核，见 KI-011）；按角色选模型（如简单路由用轻量模型，复杂推理用推理增强模型）综合成本更优。当前 Chat 网关为 DeepSeek 官方 API、Embedding 走硅基流动（网关与定价详情见 ARCHITECTURE §10.2 / .env.example；`deepseek-v4-pro` 为 config_pydantic.py 当前默认值，深度思考模式由 llm_client.py `"thinking": {"type": "enabled"}` 显式开启，历史参数 enable_thinking 被官方 API 忽略）。生产部署时应根据实际需求选择模型。
 
 ---
 

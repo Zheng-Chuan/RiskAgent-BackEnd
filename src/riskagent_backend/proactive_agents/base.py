@@ -673,7 +673,7 @@ class BaseProactiveAgent:
         *,
         task: dict[str, Any],
         context: dict[str, Any] | None = None,
-        max_tokens: int = 512,
+        max_tokens: int = 4096,
         max_steps: int = 5,
     ) -> ProactiveAgentResult:
         """
@@ -883,10 +883,11 @@ class BaseProactiveAgent:
             )
             scratch = _CURRENT_RUN_SCRATCH.get()
             budget_tokens = scratch.get("max_tokens") if isinstance(scratch, dict) else None
+            base_thought_tokens = _effective_step_max_tokens(4096)
             thought_max_tokens = (
-                min(128, int(budget_tokens))
+                min(base_thought_tokens, int(budget_tokens))
                 if isinstance(budget_tokens, int) and budget_tokens > 0
-                else 128
+                else base_thought_tokens
             )
             resp = await client.chat_completions(
                 messages=messages,
@@ -959,10 +960,11 @@ class BaseProactiveAgent:
             )
             scratch = _CURRENT_RUN_SCRATCH.get()
             budget_tokens = scratch.get("max_tokens") if isinstance(scratch, dict) else None
+            base_reasoning_tokens = _effective_step_max_tokens(4096)
             reasoning_max_tokens = (
-                min(256, int(budget_tokens))
+                min(base_reasoning_tokens, int(budget_tokens))
                 if isinstance(budget_tokens, int) and budget_tokens > 0
-                else 256
+                else base_reasoning_tokens
             )
             resp = await client.chat_completions(
                 messages=messages,
@@ -1030,7 +1032,7 @@ class BaseProactiveAgent:
         result = await self._base_agent.ask_json(
             user_prompt=prompt,
             fallback={"sources": [], "data": {}},
-            max_tokens=_effective_step_max_tokens(256),
+            max_tokens=_effective_step_max_tokens(4096),
             stage="evidence",
         )
         latency_ms = int((time.time() - start_time) * 1000)
@@ -1067,7 +1069,7 @@ class BaseProactiveAgent:
         result = await self._base_agent.ask_json(
             user_prompt=prompt,
             fallback={"action_type": "finalize", "action": {"answer": "任务已完成"}},
-            max_tokens=_effective_step_max_tokens(256),
+            max_tokens=_effective_step_max_tokens(4096),
             stage="action",
         )
         latency_ms = int((time.time() - start_time) * 1000)
@@ -1165,7 +1167,7 @@ class BaseProactiveAgent:
         result = await self._base_agent.ask_json(
             user_prompt=prompt,
             fallback={"summary": "任务已完成", "conclusion": "基于推理链完成"},
-            max_tokens=512,
+            max_tokens=_effective_step_max_tokens(4096),
             stage="final_answer",
         )
         

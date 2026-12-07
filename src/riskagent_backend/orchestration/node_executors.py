@@ -311,7 +311,7 @@ class NodeExecutor:
         policy = task.get("execution_policy") if isinstance(task.get("execution_policy"), dict) else {}
 
         raw_steps = node_wb.get("max_steps") or node.get("max_steps") or task_wb.get("max_steps") or policy.get("max_worker_steps") or 5
-        raw_tokens = node_wb.get("max_tokens") or node.get("max_tokens") or task_wb.get("max_tokens") or policy.get("max_worker_tokens") or 512
+        raw_tokens = node_wb.get("max_tokens") or node.get("max_tokens") or task_wb.get("max_tokens") or policy.get("max_worker_tokens") or 4096
         raw_timeout = node_wb.get("timeout_s") or task_wb.get("timeout_s")
         if isinstance(raw_timeout, (int, float)) and float(raw_timeout) > 0:
             timeout_s = float(raw_timeout)
@@ -319,7 +319,7 @@ class NodeExecutor:
             timeout_s = self._resolve_timeout_seconds(task=task, node=node)
         return {
             "max_steps": max(1, int(raw_steps)) if isinstance(raw_steps, int) and raw_steps > 0 else 5,
-            "max_tokens": max(1, int(raw_tokens)) if isinstance(raw_tokens, int) and raw_tokens > 0 else 512,
+            "max_tokens": max(1, int(raw_tokens)) if isinstance(raw_tokens, int) and raw_tokens > 0 else 4096,
             "timeout_s": timeout_s,
         }
 

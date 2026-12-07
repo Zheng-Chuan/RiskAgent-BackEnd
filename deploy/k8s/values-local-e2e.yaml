@@ -58,7 +58,7 @@ grafana:
 
 llm:
   baseUrl: https://api.deepseek.com
-  model: deepseek-v4-flash
+  model: deepseek-v4-pro
   httpReferer: http://127.0.0.1:4174
   appTitle: RiskAgent Local E2E
   embeddingModel: BAAI/bge-m3

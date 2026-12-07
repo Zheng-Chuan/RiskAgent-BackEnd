@@ -32,7 +32,7 @@
 - **状态**: ✅ 已实施
 - **实现**:
   - `skill.v1` schema 新增 `summary: str` 字段（30-80 字）
-  - `SkillProposer` 创建 Skill 时调用 LLM（`deepseek/deepseek-chat`，2026-08-08 实施时点历史口径，当时走 OpenRouter；现默认 `deepseek-v4-flash` 走 DeepSeek 官方 API）生成一句话摘要
+  - `SkillProposer` 创建 Skill 时调用 LLM（`deepseek/deepseek-chat`，2026-08-08 实施时点历史口径，当时走 OpenRouter；历史曾用 `deepseek-v4-flash`，`2026-12-07` 起默认 `deepseek-v4-pro` 走 DeepSeek 官方 API）生成一句话摘要
   - 注入 task 原文作为上下文，减少幻觉
   - MySQL `skill_store` 表新增 `summary` 列（db/migrations/006_add_skill_summary_column.sql）
   - `normalize_skill()` 校验 summary 非空
@@ -81,7 +81,7 @@
 - **状态**: ✅ 已实施
 - **实现**:
   - `SkillInjector._rewrite_query()` 新增方法
-  - 调用 LLM（`deepseek/deepseek-chat`，2026-08-08 实施时点历史口径；现默认 `deepseek-v4-flash` 走 DeepSeek 官方 API）将短 query 扩展为检索导向 query
+  - 调用 LLM（`deepseek/deepseek-chat`，2026-08-08 实施时点历史口径；历史曾用 `deepseek-v4-flash`，`2026-12-07` 起默认 `deepseek-v4-pro` 走 DeepSeek 官方 API）将短 query 扩展为检索导向 query
   - LRU 缓存（256 条，可通过 `SKILL_QUERY_REWRITE_CACHE_SIZE` 配置）
   - 超时（3s, 可通过 `SKILL_QUERY_REWRITE_TIMEOUT` 配置）
   - Fallback：LLM 不可用/超时/返回空 → 使用原始 query，不阻断检索链路

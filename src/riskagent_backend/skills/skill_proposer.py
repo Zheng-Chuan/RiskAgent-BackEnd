@@ -396,7 +396,7 @@ class SkillProposer:
                     {"role": "user", "content": prompt},
                 ],
                 temperature=0.3,
-                max_tokens=128,
+                max_tokens=2048,
                 use_cache=False,
                 agent_name="skill_proposer",
                 stage="skill_summary",

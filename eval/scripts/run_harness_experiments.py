@@ -948,7 +948,7 @@ def main() -> int:
 
     report = {
         "generated_at": datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z"),
-        "llm_model": os.environ.get("LLM_MODEL", "deepseek-chat"),
+        "llm_model": os.environ.get("LLM_MODEL", "deepseek-v4-pro"),
         "ki011": ki011,
         "human_iaa_21_gold": human_iaa,
         "ablation_21_gold": ab_pk_judge["ablation_21_gold"],

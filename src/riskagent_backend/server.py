@@ -225,6 +225,7 @@ async def llm_cost_model_endpoint(request: Request) -> Response:
     if not is_authorized(request.headers):
         return _unauthorized_response()
     try:
+        from riskagent_backend.config import get_llm_model
         from riskagent_backend.llm.cost_model import (
             generate_cost_estimate_table,
             get_pricing,
@@ -238,7 +239,7 @@ async def llm_cost_model_endpoint(request: Request) -> Response:
             "baseline_5min": summary,
             "cost_estimate_no_dedup": table_no_dedup,
             "cost_estimate_with_dedup": table_with_dedup,
-            "pricing": get_pricing("deepseek/deepseek-chat"),
+            "pricing": get_pricing(get_llm_model()),
         }
         return JSONResponse(result)
     except Exception as e:

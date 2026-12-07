@@ -84,7 +84,7 @@ class BaseAgent:
         fallback: dict[str, Any] | None = None,
         governance: dict[str, Any] | None = None,
         temperature: float = 0.2,
-        max_tokens: int | None = 512,
+        max_tokens: int | None = 4096,
         use_json_mode: bool = True,
         stage: str = "",
     ) -> AgentResult:
@@ -133,7 +133,7 @@ class BaseAgent:
             gov = dict(governance) if isinstance(governance, dict) else {}
             user_id = str(gov.get("user_id") or config.get_rm_user_id() or "unknown")
             priority = str(gov.get("priority") or "default")
-            est_tokens = int(max_tokens) if isinstance(max_tokens, int) else 512
+            est_tokens = min(int(max_tokens), 512) if isinstance(max_tokens, int) else 512
 
             governor = get_llm_cost_governor()
             allowed, gov_meta = governor.allow(

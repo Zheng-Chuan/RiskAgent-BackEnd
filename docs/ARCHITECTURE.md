@@ -1135,15 +1135,15 @@ prompt = f"""Choose an action type and parameters:
 
 | Agent | max_steps | max_tokens | monitor_interval | 感知数据源 | _generate_final_answer 输出 |
 |---|---|---|---|---|---|
-| **IntentAgent** | 5 | None（不限制） | 120s | Prometheus | intent/slots/confidence/risk |
-| **OrchestratorAgent** | 5 | 1024 | 60s | Prometheus | plan_steps/commands/task_graph |
-| **CriticAgent** | 4 | 512 | 90s | Prometheus | ok/risk_level/issues/fixes |
-| **SystemEngineerAgent** | 4 | 512 | 30s | Docker/K8s+Redis+MySQL+Prometheus | system_issue/reason/findings |
-| **RiskAnalystAgent** | 4 | 512 | 45s | MySQL+Prometheus | report/key_facts/confidence |
+| **IntentAgent** | 5 | None（不限制，步级默认 4096） | 120s | Prometheus | intent/slots/confidence/risk |
+| **OrchestratorAgent** | 5 | 4096 | 60s | Prometheus | plan_steps/commands/task_graph |
+| **CriticAgent** | 4 | 4096 | 90s | Prometheus | ok/risk_level/issues/fixes |
+| **SystemEngineerAgent** | 4 | 4096 | 30s | Docker/K8s+Redis+MySQL+Prometheus | system_issue/reason/findings |
+| **RiskAnalystAgent** | 4 | 4096 | 45s | MySQL+Prometheus | report/key_facts/confidence |
 
 **差异分析**：
 
-- **IntentAgent 独享 max_tokens=None**：意图识别需要让模型（当前为 deepseek-v4-flash）自由输出，不受 token 限制。其他 Agent 都限制在 512-1024。
+- **IntentAgent 独享 max_tokens=None**：意图识别顶层 `run_with_react` 允许模型（`2026-12-07` 起默认为 DeepSeek 官方 **`deepseek-v4-pro`**）自由输出；ReAct 各步（thought/reasoning/evidence/action）与其余四角色于 `2026-12-07` 从 `128/256/512/1024` 统一提升至 `4096`（`worker_budget` 显式更小配额仍优先收敛），为 `deepseek-v4-pro` 原生思考 token 留出余量。
 - **SystemEngineerAgent 监控最频繁（30s）**：系统工程师需要最快感知基础设施异常（Docker/K8s + Redis + MySQL + Prometheus 四源采集）。
 - **IntentAgent 和 OrchestratorAgent 步数最多（5 步）**：意图识别和编排规划是最关键的决策环节，需要更多迭代轮次。
 - **CriticAgent 有 final_review 旁路**：当 `phase="final_review"` 时，不走 ReAct 循环，直接用 `_build_execution_review()` 基于 receipts 确定性判断（检查 blocked/failed），不走 LLM 推理。
@@ -2791,7 +2791,8 @@ proactive_event → workflow.start_from_event()
 
 > **2026-12-06 现状注记（KI-003/KI-004 修复与 k3s 实测）**：
 > - `RemediationManager`（[remediation.py](../src/riskagent_backend/perception/remediation.py)）已于 commit `b0bc49e` 修复 KI-003 与 KI-004：`_execute_low_risk_action()` 现路由至 `tool_executor.execute_agent_command()` 以 `action_mode="governed_advisory"` 出具真实 receipt 并基于真实执行结果设置 `success`；`_try_create_skill()` 已接入反投毒安全门禁并支持可选 `SkillStore`/`PersistenceBackend` 落盘（注：容器重启/缓存清理类外部工具未新增，保持只读治理建议模式）。
-> - k3s 生产实测下，`main.py` 常驻 `proactive_monitors` 会周期性触发 `deepseek-v4-flash` LLM 循环（约 4 分钟内观测消耗 ~102k tokens，偶现 `completion=256` 导致的 `BAD_LLM_OUTPUT` 回退）。
+> - `2026-12-06` 历史 `k3s` 实测口径（`deepseek-v4-flash`）：`main.py` 常驻 `proactive_monitors` 周期触发 LLM 循环约 4 分钟消耗 ~102k tokens，偶现 `completion=256` 导致的 `BAD_LLM_OUTPUT` 回退。
+> - **`2026-12-07` 升级至 `deepseek-v4-pro` 后 `k3s` 实测**：切换 `deepseek-v4-pro` 初期在 `1024` 上限下仍因原生推理 token 触发 `BAD_LLM_OUTPUT` 重试；将 ReAct 步骤与角色 `max_tokens` 默认放宽至 `4096` 后，日志内 `BAD_LLM_OUTPUT` 截断消除（单次 `completion` 实测达 `3235`–`3564`）。但因常驻 `proactive_monitors`（Redis 命中率告警周期升级）持续并行触发推理，5 分钟窗口实测消耗升至 `72` 次调用 / `277,735` tokens（`$0.052`），触发 `CostCircuitBreaker` L1 `5min` 限流（`147,962 > 50,000`）并使提交任务 `POST /api/tasks`（已生成 2 步计划 `query_positions_by_trader` + `finalize result`）在 `>5` 分钟内仍处于 `running` 队列。按角色分层使用轻量/旗舰模型路由仍待后续优化。
 
 <a id="section-8-9"></a>
 ## 8.9 关键代码出处
@@ -2908,7 +2909,7 @@ TokenTracker（[token_tracker.py](../src/riskagent_backend/llm/token_tracker.py)
 
 | 条目类型 | 示例 |
 |---------|------|
-| DeepSeek 官方模型名（无供应商前缀） | `deepseek-v4-flash`（prompt $0.00010 / completion $0.00020 per 1K）、`deepseek-v4-pro` |
+| DeepSeek 官方模型名（无供应商前缀） | **`deepseek-v4-pro`**（现行默认，prompt $0.00014 / completion $0.00028 per 1K）、`deepseek-v4-flash`（prompt $0.00010 / completion $0.00020 per 1K）、`deepseek-chat` |
 | 带供应商前缀的历史兼容条目 | `deepseek/deepseek-chat` 等，与官方同名模型定价一致 |
 | Embedding 模型 | `BAAI/bge-m3`（硅基流动免费额度，$0.00；embedding 无 completion 计费） |
 | 其他对照模型 | `openai/gpt-4o`、`google/gemini-2.0-flash-exp:free` 等 |
