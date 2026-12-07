@@ -57,8 +57,8 @@ grafana:
   enabled: false
 
 llm:
-  baseUrl: https://api.deepseek.com
-  model: deepseek-v4-pro
+  baseUrl: https://api.siliconflow.cn/v1
+  model: deepseek-ai/DeepSeek-V4-Pro
   httpReferer: http://127.0.0.1:4174
   appTitle: RiskAgent Local E2E
   embeddingModel: BAAI/bge-m3

@@ -20,6 +20,7 @@ data:
   CHROMA_PERSIST_DIR: {{ .Values.chroma.persistDir | default "" | quote }}
   APP_ENV: {{ .Values.app.env | default "production" | quote }}
   LOG_LEVEL: {{ .Values.app.logLevel | default "INFO" | quote }}
+  DISABLE_PROACTIVE_MONITORS: {{ (.Values.app).disableProactiveMonitors | default "false" | quote }}
   # 鉴权逃生舱: 仅限本地/测试环境显式开启, 生产必须为 false
   RISKAGENT_ALLOW_UNAUTHENTICATED: {{ .Values.security.allowUnauthenticated | default "false" | quote }}
   MCP_TRANSPORT: {{ .Values.mcp.transport | default "streamable-http" | quote }}
@@ -29,8 +30,8 @@ data:
   MEMORY_TTL_S: {{ .Values.memory.ttl | default "86400" | quote }}
   MEMORY_MAX_LEN: {{ .Values.memory.maxLen | default "2000" | quote }}
   HITL_AUTO_APPROVE: {{ .Values.hitl.autoApprove | default "false" | quote }}
-  LLM_BASE_URL: {{ .Values.llm.baseUrl | default "https://api.deepseek.com" | quote }}
-  LLM_MODEL: {{ .Values.llm.model | default "deepseek-v4-pro" | quote }}
+  LLM_BASE_URL: {{ .Values.llm.baseUrl | default "https://api.siliconflow.cn/v1" | quote }}
+  LLM_MODEL: {{ .Values.llm.model | default "deepseek-ai/DeepSeek-V4-Pro" | quote }}
   LLM_HTTP_REFERER: {{ .Values.llm.httpReferer | default "" | quote }}
   LLM_APP_TITLE: {{ .Values.llm.appTitle | default "" | quote }}
   LLM_EMBEDDING_MODEL: {{ .Values.llm.embeddingModel | default "BAAI/bge-m3" | quote }}

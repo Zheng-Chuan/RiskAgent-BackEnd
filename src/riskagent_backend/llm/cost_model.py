@@ -46,6 +46,10 @@ PRICING_TABLE: dict[str, dict[str, float]] = {
         "prompt": 0.00010,       # $0.10 per 1M tokens
         "completion": 0.00020,   # $0.20 per 1M tokens
     },
+    "deepseek-ai/DeepSeek-V4-Pro": {
+        "prompt": 0.00014,
+        "completion": 0.00028,
+    },
     "deepseek-v4-pro": {
         "prompt": 0.00014,
         "completion": 0.00028,

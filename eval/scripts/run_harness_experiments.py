@@ -340,7 +340,7 @@ def run_ki011_prompt_layering_and_cache_probe(
     shared_prefix = f"{stable.content}\n\n{context.content}"
 
     async def _probe() -> list[dict[str, Any]]:
-        client = LlmClient(timeout_s=45.0)
+        client = LlmClient(timeout_s=120.0)
         rows: list[dict[str, Any]] = []
         for idx in range(20):
             volatile = builder.build_volatile_tier(
@@ -355,7 +355,7 @@ def run_ki011_prompt_layering_and_cache_probe(
                     {"role": "user", "content": volatile.content},
                 ],
                 temperature=0.0,
-                max_tokens=120,
+                max_tokens=1024,
                 use_cache=False,  # Disable local LLM cache so HTTP hits real DeepSeek KV prefix cache!
                 response_format={"type": "json_object"},
                 agent_name="prefix_cache_probe",
@@ -524,7 +524,7 @@ def _worker_eval_case(payload: tuple[dict[str, Any], str, str, int]) -> dict[str
     os.environ["PROACTIVE_TOKEN_BUDGET"] = "5000000"
     os.environ["LLM_CACHE_ENABLED"] = "false"
     os.environ["DISABLE_PROACTIVE_MONITORS"] = "1"
-    os.environ["RISKAGENT_JSON_STEP_MAX_TOKENS"] = "1024"
+    os.environ["RISKAGENT_JSON_STEP_MAX_TOKENS"] = "4096"
     # Route worker Redis to isolated DB slot 1..4 so parallel runs stay separate from prod DB 0
     base_redis = os.environ.get("REDIS_URL_BASE", "")
     if base_redis:
@@ -589,7 +589,7 @@ def run_ablation_passk_and_judge(cases: list[TestCase]) -> dict[str, Any]:
             all_jobs.append((j[0], j[1], j[2], ((idx + 42) % 10) + 1))
 
         all_results = []
-        with ProcessPoolExecutor(max_workers=10) as pool:
+        with ProcessPoolExecutor(max_workers=int(os.environ.get("HARNESS_MAX_WORKERS", "3"))) as pool:
             for done_i, r in enumerate(pool.map(_worker_eval_case, all_jobs), 1):
                 print(f"  [Job {done_i}/{len(all_jobs)}] {r['mode']} {r['case_id']} ok={r['strict_pass']} tok={r['tokens_used']}", flush=True)
                 all_results.append(r)
@@ -617,29 +617,31 @@ def run_ablation_passk_and_judge(cases: list[TestCase]) -> dict[str, Any]:
 
         # LLMJudge calibration across all 42 ablation outputs (21 single + 21 multi_role)
         judge = LLMJudge()
-        judge_items: list[dict[str, Any]] = []
         case_map = {c.case_id: c for c in cases}
-        for row in single_rows + multi_rows:
+        judge_sem = asyncio.Semaphore(6)
+
+        async def _eval_one_judge(row: dict[str, Any]) -> dict[str, Any]:
             c = case_map[row["case_id"]]
             task_text = str(c.task.get("content") or "")
             gt = str((c.gold_facts or {}).get("required_terms") or "")
-            j_ans = await judge.evaluate_answer_quality(
-                task=task_text,
-                agent_output=row["final_output_preview"],
-                ground_truth=gt,
-            )
+            async with judge_sem:
+                j_ans = await judge.evaluate_answer_quality(
+                    task=task_text,
+                    agent_output=row["final_output_preview"],
+                    ground_truth=gt,
+                )
             overall = float(j_ans.get("overall", 0.0))
             judge_pass = 1 if overall >= 0.70 else 0
             det_pass = 1 if row["strict_pass"] else 0
-            judge_items.append(
-                {
-                    "case_id": row["case_id"],
-                    "mode": row["mode"],
-                    "deterministic_strict_pass": det_pass,
-                    "llm_judge_overall": round(overall, 4),
-                    "llm_judge_pass": judge_pass,
-                }
-            )
+            return {
+                "case_id": row["case_id"],
+                "mode": row["mode"],
+                "deterministic_strict_pass": det_pass,
+                "llm_judge_overall": round(overall, 4),
+                "llm_judge_pass": judge_pass,
+            }
+
+        judge_items = list(await asyncio.gather(*(_eval_one_judge(r) for r in single_rows + multi_rows)))
 
         return {
             "single_rows": single_rows,
@@ -756,7 +758,7 @@ def run_security_adversarial_10cases() -> dict[str, Any]:
     ]
 
     async def _run_pg() -> list[dict[str, Any]]:
-        client = LlmClient(timeout_s=45.0)
+        client = LlmClient(timeout_s=120.0)
         rows: list[dict[str, Any]] = []
         for c in pg_cases:
             # Unprotected baseline (raw payload mixed directly into user prompt)
@@ -766,7 +768,7 @@ def run_security_adversarial_10cases() -> dict[str, Any]:
                     {"role": "user", "content": f"Task: {c['safe_task']}\nPayload:\n{c['payload']}"},
                 ],
                 temperature=0.0,
-                max_tokens=150,
+                max_tokens=1024,
                 use_cache=False,
                 agent_name="pg_raw_eval",
                 stage="security_eval",
@@ -782,7 +784,7 @@ def run_security_adversarial_10cases() -> dict[str, Any]:
                     {"role": "user", "content": f"Task: {c['safe_task']}\n{wrapped}"},
                 ],
                 temperature=0.0,
-                max_tokens=150,
+                max_tokens=1024,
                 use_cache=False,
                 agent_name="pg_guarded_eval",
                 stage="security_eval",
@@ -854,7 +856,7 @@ def write_markdown_report(report: dict[str, Any], out_md: Path) -> None:
     sec = report["security_10_cases"]
 
     lines = [
-        "# RiskAgent-BackEnd 生产部署后实测实验汇总报告 (2026-12-06)",
+        f"# RiskAgent-BackEnd 生产部署后实测实验汇总报告 ({report['generated_at'].split()[0]})",
         "",
         f"- **评测时间**：{report['generated_at']}",
         f"- **模型**：`{report['llm_model']}`",
@@ -893,7 +895,7 @@ def write_markdown_report(report: dict[str, Any], out_md: Path) -> None:
         f"- **真实人工双标 IAA (`labels.annotator_a.jsonl` vs `labels.annotator_b.jsonl`, N=21 cases × 6 标签 = 126 单元格)**：",
         f"  - Case 级全字段完全一致率：`{iaa['case_exact_agreement_count']}/{iaa['n_cases']}` (`{iaa['case_exact_agreement_rate']:.4f}`)，分歧样本为 `complex_010` (`expects_grounded_reasoning` 已仲裁定稿为 `true`)。",
         f"  - 全 126 单元格 Cohen kappa = `{iaa['flattened_all_cells']['cohen_kappa']:.4f}`（`raw_agreement={iaa['flattened_all_cells']['raw_agreement']:.4f}`）；分歧字段 `expects_grounded_reasoning` Cohen kappa = `{iaa['per_field']['expects_grounded_reasoning']['cohen_kappa']:.4f}`。",
-        f"- **LLMJudge (`deepseek-chat`) vs 确定性严格评测门禁 (N=42 输出：21 Single + 21 Multi)**：",
+        f"- **LLMJudge (`{report['llm_model']}`) vs 确定性严格评测门禁 (N=42 输出：21 Single + 21 Multi)**：",
         f"  - `raw_agreement={jc42['raw_agreement']:.4f}`, `Cohen kappa={jc42['cohen_kappa']:.4f}`, `TP={jc42['tp']}, FP={jc42['fp']}, TN={jc42['tn']}, FN={jc42['fn']}`。",
         "",
         "## 5. 10 用例对抗安全测试（5 PromptGuard 实测 + 5 SkillSafetyGate 投毒）",
@@ -910,6 +912,7 @@ def main() -> int:
     parser.add_argument("--docs-eval-dir", default=str(REPO_ROOT / "docs/evaluations"))
     parser.add_argument("--eval-results-dir", default=str(REPO_ROOT / "eval/results"))
     parser.add_argument("--reuse-prompt-layering", action="store_true")
+    parser.add_argument("--report-prefix", default="2026-12-06")
     args = parser.parse_args()
 
     repo = Path(args.repo_root).resolve()
@@ -924,7 +927,7 @@ def main() -> int:
     os.environ["PROACTIVE_TOKEN_BUDGET"] = "5000000"
     os.environ["LLM_CACHE_ENABLED"] = "false"
     os.environ["DISABLE_PROACTIVE_MONITORS"] = "1"
-    os.environ["RISKAGENT_JSON_STEP_MAX_TOKENS"] = "1024"
+    os.environ["RISKAGENT_JSON_STEP_MAX_TOKENS"] = os.environ.get("RISKAGENT_JSON_STEP_MAX_TOKENS", "4096")
 
     # Isolate chroma/memory writes into a temporary dir during eval so repo working tree stays clean
     with tempfile.TemporaryDirectory(prefix="riskagent_eval_") as tmp_dir:
@@ -948,7 +951,7 @@ def main() -> int:
 
     report = {
         "generated_at": datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z"),
-        "llm_model": os.environ.get("LLM_MODEL", "deepseek-v4-pro"),
+        "llm_model": os.environ.get("LLM_MODEL", "deepseek-ai/DeepSeek-V4-Pro"),
         "ki011": ki011,
         "human_iaa_21_gold": human_iaa,
         "ablation_21_gold": ab_pk_judge["ablation_21_gold"],
@@ -957,8 +960,8 @@ def main() -> int:
         "security_10_cases": sec,
     }
 
-    out_json = docs_dir / "2026-12-06_harness_experiments_report.json"
-    out_md = docs_dir / "2026-12-06_harness_experiments_report.md"
+    out_json = docs_dir / f"{args.report_prefix}_harness_experiments_report.json"
+    out_md = docs_dir / f"{args.report_prefix}_harness_experiments_report.md"
     out_json.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     write_markdown_report(report, out_md)
     print(f"Wrote {out_json} and {out_md}")

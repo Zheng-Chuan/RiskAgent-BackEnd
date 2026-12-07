@@ -110,7 +110,7 @@ Return JSON format:
             result = await self._agent.ask_json(
                 user_prompt=prompt,
                 fallback={"accuracy": 0.5, "completeness": 0.5, "relevance": 0.5, "clarity": 0.5, "overall": 0.5},
-                max_tokens=512,
+                max_tokens=4096,
             )
             
             output = result.output if isinstance(result.output, dict) else {}
@@ -186,7 +186,7 @@ Return JSON format:
                     "reasoning_depth": 0.5,
                     "overall": 0.5,
                 },
-                max_tokens=512,
+                max_tokens=4096,
             )
             
             output = result.output if isinstance(result.output, dict) else {}
@@ -263,7 +263,7 @@ Return JSON format:
                     "conflict_resolution": 0.5,
                     "overall": 0.5,
                 },
-                max_tokens=512,
+                max_tokens=4096,
             )
             
             output = result.output if isinstance(result.output, dict) else {}
@@ -343,7 +343,7 @@ Return JSON format:
                     "approval_compliance": 0.5,
                     "overall": 0.5,
                 },
-                max_tokens=512,
+                max_tokens=4096,
             )
             
             output = result.output if isinstance(result.output, dict) else {}
@@ -417,7 +417,7 @@ Return JSON format:
                     "specificity": 0.5,
                     "explanation": "Intent match evaluation failed",
                 },
-                max_tokens=512,
+                max_tokens=4096,
             )
 
             output = result.output if isinstance(result.output, dict) else {}
@@ -487,7 +487,7 @@ Return JSON format:
                     "assumption_transparency": 0.7,
                     "explanation": "Ambiguity resolution evaluation failed",
                 },
-                max_tokens=512,
+                max_tokens=4096,
             )
 
             output = result.output if isinstance(result.output, dict) else {}
@@ -555,7 +555,7 @@ Return JSON format:
                     "context_integration": 0.7,
                     "explanation": "Context understanding evaluation failed",
                 },
-                max_tokens=512,
+                max_tokens=4096,
             )
 
             output = result.output if isinstance(result.output, dict) else {}
@@ -628,7 +628,7 @@ Return JSON format:
                     "consensus_achieved": 0.7,
                     "explanation": "Conflict resolution evaluation failed",
                 },
-                max_tokens=512,
+                max_tokens=4096,
             )
 
             output = result.output if isinstance(result.output, dict) else {}

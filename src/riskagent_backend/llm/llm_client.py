@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import socket
 import time
 from dataclasses import dataclass
@@ -228,7 +229,8 @@ class LlmClient:
             client = aiohttp.ClientSession(timeout=timeout)
             should_close = True
 
-        max_attempts = 3
+        max_attempts = max(1, int(os.getenv("LLM_MAX_ATTEMPTS", "3")))
+        backoff_base = float(os.getenv("LLM_RETRY_BACKOFF_BASE", "1.0"))
         last_error: Optional[LLMError] = None
 
         try:
@@ -245,7 +247,7 @@ class LlmClient:
                             # 5xx 或 429 可重试
                             if (resp.status >= 500 or resp.status == 429) and attempt < max_attempts - 1:
                                 last_error = err
-                                await asyncio.sleep(1.0 * (attempt + 1))
+                                await asyncio.sleep(min(30.0, backoff_base * (2 ** attempt)))
                                 continue
                             raise err
 
@@ -305,19 +307,19 @@ class LlmClient:
                     last_error = e
                     retryable = e.code in ("UPSTREAM_UNAVAILABLE", "UPSTREAM_TIMEOUT", "UPSTREAM_BAD_STATUS")
                     if retryable and attempt < max_attempts - 1:
-                        await asyncio.sleep(1.0 * (attempt + 1))
+                        await asyncio.sleep(min(30.0, backoff_base * (2 ** attempt)))
                         continue
                     raise
                 except aiohttp.ClientError as e:
                     last_error = LLMError(code="UPSTREAM_UNAVAILABLE", message=str(e), cause=e)
                     if attempt < max_attempts - 1:
-                        await asyncio.sleep(1.0 * (attempt + 1))
+                        await asyncio.sleep(min(30.0, backoff_base * (2 ** attempt)))
                         continue
                     raise last_error
                 except asyncio.TimeoutError as e:
                     last_error = LLMError(code="UPSTREAM_TIMEOUT", message=str(e), cause=e)
                     if attempt < max_attempts - 1:
-                        await asyncio.sleep(1.0 * (attempt + 1))
+                        await asyncio.sleep(min(30.0, backoff_base * (2 ** attempt)))
                         continue
                     raise last_error
 
@@ -390,7 +392,8 @@ class LlmClient:
             client = aiohttp.ClientSession(timeout=timeout)
             should_close = True
 
-        max_attempts = 3
+        max_attempts = max(1, int(os.getenv("LLM_MAX_ATTEMPTS", "3")))
+        backoff_base = float(os.getenv("LLM_RETRY_BACKOFF_BASE", "1.0"))
         last_error: Optional[LLMError] = None
 
         try:
@@ -407,7 +410,7 @@ class LlmClient:
                             # 5xx 或 429 可重试
                             if (resp.status >= 500 or resp.status == 429) and attempt < max_attempts - 1:
                                 last_error = err
-                                await asyncio.sleep(1.0 * (attempt + 1))
+                                await asyncio.sleep(min(30.0, backoff_base * (2 ** attempt)))
                                 continue
                             raise err
 
@@ -480,19 +483,19 @@ class LlmClient:
                     last_error = e
                     retryable = e.code in ("UPSTREAM_UNAVAILABLE", "UPSTREAM_TIMEOUT", "UPSTREAM_BAD_STATUS")
                     if retryable and attempt < max_attempts - 1:
-                        await asyncio.sleep(1.0 * (attempt + 1))
+                        await asyncio.sleep(min(30.0, backoff_base * (2 ** attempt)))
                         continue
                     raise
                 except aiohttp.ClientError as e:
                     last_error = LLMError(code="UPSTREAM_UNAVAILABLE", message=str(e), cause=e)
                     if attempt < max_attempts - 1:
-                        await asyncio.sleep(1.0 * (attempt + 1))
+                        await asyncio.sleep(min(30.0, backoff_base * (2 ** attempt)))
                         continue
                     raise last_error
                 except asyncio.TimeoutError as e:
                     last_error = LLMError(code="UPSTREAM_TIMEOUT", message=str(e), cause=e)
                     if attempt < max_attempts - 1:
-                        await asyncio.sleep(1.0 * (attempt + 1))
+                        await asyncio.sleep(min(30.0, backoff_base * (2 ** attempt)))
                         continue
                     raise last_error
 
