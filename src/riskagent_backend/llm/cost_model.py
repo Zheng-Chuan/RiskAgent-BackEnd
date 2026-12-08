@@ -50,6 +50,10 @@ PRICING_TABLE: dict[str, dict[str, float]] = {
         "prompt": 0.00014,
         "completion": 0.00028,
     },
+    "deepseek-ai/DeepSeek-V4-Flash": {
+        "prompt": 0.00010,
+        "completion": 0.00020,
+    },
     "deepseek-v4-pro": {
         "prompt": 0.00014,
         "completion": 0.00028,

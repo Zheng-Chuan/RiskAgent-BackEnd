@@ -206,7 +206,7 @@ Hermes 五柱升级（Phase 5-8）已完成（与 STRATEGY.md 口径一致），
 | 自我改进结论可通过单次成组对照验收稳定复现 | ⚠️ Phase 8 完成单次对照实验 PASS，未做多次重跑验证“稳定复现”；且证据文件未入库（KI-011） |
 | 所有新增能力都接入统一执行内核, 不形成旁路 | ⚠️ KI-003 已于 2026-12-06 修复（`governed_advisory` 经 `tool_executor` 出具 receipt；容器重启类外部工具未新增）；调度能力仍未挂载（KI-001） |
 
-> **口径收敛说明**：五柱中四柱已完整交付并通过验收；调度柱库层已实现、生产未挂载，该缺口如实登记于 KNOWN_ISSUES.md（KI-001，现状注记权威处为 ARCHITECTURE §12.2），不影响其他四柱的完成判定。
+> **口径收敛说明**：五柱中四柱已完整交付并通过验收；调度柱库层已实现、生产未挂载，该缺口如实登记于 KNOWN_ISSUES.md（KI-001，现状注记权威处为 ARCHITECTURE §12.2），不影响其他四柱的完成判定。`2026-12-08` 已将默认供应商统一切至硅基流动 SiliconFlow，并完成 `deepseek-ai/DeepSeek-V4-Flash` 全套 5 部分 Harness 实测归档（[2026-12-08_v4flash_harness_experiments_report.md](./evaluations/2026-12-08_v4flash_harness_experiments_report.md)：`KI-011` 真实 KV 命中 `83.37%`、21 题多角色 `0.2857` vs 单智能体 `0.0000`、`pass@1=0.3778`/`pass^3=0.2667`、`LLMJudge κ=-0.2430`、`SkillSafetyGate 100%` 拦截）。
 
 ---
 
