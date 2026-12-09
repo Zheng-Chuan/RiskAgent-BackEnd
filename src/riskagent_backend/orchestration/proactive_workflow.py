@@ -133,7 +133,7 @@ class ProactiveBackEndWorkflow:
         """启动所有 Agent 的后台监控."""
         if self._agents_started:
             return
-        if os.getenv("DISABLE_PROACTIVE_MONITORS", "").strip().lower() in {"1", "true", "yes"}:
+        if config.is_proactive_monitors_disabled():
             self._agents_started = True
             return
         

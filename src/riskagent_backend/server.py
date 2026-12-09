@@ -21,6 +21,7 @@ from riskagent_backend.config import (
     get_fastmcp_port,
     get_mcp_server_name,
     get_settings,
+    is_proactive_monitors_disabled,
 )
 from riskagent_backend.data_access.health_checks import check_mysql_ready
 from riskagent_backend.services import readiness_service
@@ -80,6 +81,9 @@ _proactive_agents: list = []
 async def start_proactive_monitors() -> None:
     """启动常驻感知守护进程 (P0 - Checkpoint 16.1.1)."""
     global _proactive_agents
+    if is_proactive_monitors_disabled():
+        logger.info("Proactive monitors disabled by DISABLE_PROACTIVE_MONITORS")
+        return
     if _proactive_agents:
         logger.warning("Proactive monitors already started")
         return

@@ -340,6 +340,11 @@ def is_llm_disabled() -> bool:
     return raw.strip() not in {"0", "false", "False"}
 
 
+def is_proactive_monitors_disabled() -> bool:
+    """DISABLE_PROACTIVE_MONITORS 是否要求关闭常驻主动巡检."""
+    return os.getenv("DISABLE_PROACTIVE_MONITORS", "").strip().lower() in {"1", "true", "yes"}
+
+
 def get_rm_user_id() -> str:
     """获取风控用户 ID 回退值, 默认空串."""
     return get_settings().rm_user_id or ""

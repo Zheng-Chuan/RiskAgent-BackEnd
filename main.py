@@ -73,13 +73,16 @@ def main() -> None:
         mount_path = mount_path.strip() or None
 
     # P0: 在后台线程中启动常驻感知守护进程
-    monitor_thread = threading.Thread(
-        target=_run_proactive_monitors_in_thread,
-        daemon=True,
-        name="proactive-monitor",
-    )
-    monitor_thread.start()
-    logger.info("Proactive monitor thread started")
+    if _server.is_proactive_monitors_disabled():
+        logger.info("Proactive monitors disabled by DISABLE_PROACTIVE_MONITORS")
+    else:
+        monitor_thread = threading.Thread(
+            target=_run_proactive_monitors_in_thread,
+            daemon=True,
+            name="proactive-monitor",
+        )
+        monitor_thread.start()
+        logger.info("Proactive monitor thread started")
 
     if transport == "sse":
         mcp.run(transport="sse", mount_path=mount_path)
